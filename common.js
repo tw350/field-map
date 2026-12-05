@@ -1,0 +1,191 @@
+/* Shared helpers for the Field Ministry Map app (publisher + territory servant pages). */
+'use strict';
+
+const FM = {};
+
+FM.STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
+FM.TILE_CACHE = 'fm-mapdata-v1';
+FM.BLANK_STYLE = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eeeae2' } }] };
+
+/* ---------- storage ---------- */
+FM.load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+FM.save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+FM.askPersist = () => { try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {} };
+
+/* ---------- text ---------- */
+FM.esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+FM.today = () => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(2)}`; };
+FM.isoDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+FM.uid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------- CSV ---------- */
+FM.parseCSV = text => {
+  text = text.replace(/^﻿/, '');
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(f); f = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); if (row.length > 1 || row[0] !== '') rows.push(row); }
+  return rows;
+};
+FM.csvObjects = text => {
+  const rows = FM.parseCSV(text); if (!rows.length) return [];
+  const h = rows[0].map(s => s.trim());
+  return rows.slice(1).map(r => Object.fromEntries(h.map((k, i) => [k, (r[i] || '').trim()])));
+};
+FM.toCSV = (cols, rows) => {
+  const cell = v => { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return '﻿' + [cols.join(','), ...rows.map(r => cols.map(c => cell(r[c])).join(','))].join('\r\n') + '\r\n';
+};
+
+/* ---------- territory pack <-> link ---------- */
+/* A pack: {v, tid, num, cat, catName, boundary:[[lon,lat],...]|null, addresses:[{id,num,st,city,zip,state,name,type,status,notes,lat,lon}]} */
+const AF = ['id', 'num', 'st', 'city', 'zip', 'state', 'name', 'type', 'status', 'notes', 'lat', 'lon'];
+FM.packCompact = p => ({ v: 1, tid: p.tid, num: p.num, cat: p.cat, cn: p.catName, b: p.boundary, a: p.addresses.map(a => AF.map(k => a[k] == null ? '' : a[k])) });
+FM.packExpand = c => ({
+  v: 1, tid: c.tid, num: c.num, cat: c.cat, catName: c.cn || c.cat, boundary: c.b || null,
+  addresses: c.a.map(r => { const o = {}; AF.forEach((k, i) => o[k] = r[i]); o.lat = o.lat === '' ? null : +o.lat; o.lon = o.lon === '' ? null : +o.lon; return o; })
+});
+const b64u = bytes => { let s = ''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); return Uint8Array.from(bin, c => c.charCodeAt(0)); };
+async function streamBytes(stream) { return new Uint8Array(await new Response(stream).arrayBuffer()); }
+FM.encodePack = async p => {
+  const json = new TextEncoder().encode(JSON.stringify(FM.packCompact(p)));
+  if (typeof CompressionStream !== 'undefined') {
+    const z = await streamBytes(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw')));
+    return 'z' + b64u(z);
+  }
+  return 'j' + b64u(json);
+};
+FM.decodePack = async s => {
+  const kind = s[0], bytes = unb64u(s.slice(1));
+  let json = bytes;
+  if (kind === 'z') json = await streamBytes(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
+  return FM.packExpand(JSON.parse(new TextDecoder().decode(json)));
+};
+FM.packKey = p => `${p.cat}-${p.num}`;
+FM.packTitle = p => `${p.catName || p.cat} ${p.num}`;
+
+/* ---------- map ---------- */
+/* Make labels bigger and easier to read for older eyes. */
+FM.scaleText = (map, k) => {
+  const scale = v => {
+    if (typeof v === 'number') return v * k;
+    if (Array.isArray(v) && (v[0] === 'interpolate' || v[0] === 'interpolate-hcl')) { const o = v.slice(); for (let i = 4; i < o.length; i += 2) if (typeof o[i] === 'number') o[i] *= k; return o; }
+    if (Array.isArray(v) && v[0] === 'step') { const o = v.slice(); for (let i = 2; i < o.length; i += 2) if (typeof o[i] === 'number') o[i] *= k; return o; }
+    if (v && typeof v === 'object' && v.stops) return Object.assign({}, v, { stops: v.stops.map(s => [s[0], typeof s[1] === 'number' ? s[1] * k : s[1]]) });
+    return v;
+  };
+  for (const l of map.getStyle().layers) {
+    if (l.type !== 'symbol') continue;
+    const ts = map.getLayoutProperty(l.id, 'text-size');
+    if (ts != null) try { map.setLayoutProperty(l.id, 'text-size', scale(ts)); } catch (e) {}
+  }
+};
+FM.makeMap = (el, opts = {}) => {
+  const map = new maplibregl.Map(Object.assign({
+    container: el, style: FM.STYLE_URL, center: [-86.455, 38.552], zoom: 15, maxZoom: 19,
+    attributionControl: { compact: true }, canvasContextAttributes: { preserveDrawingBuffer: true },
+    dragRotate: false, pitchWithRotate: false, touchPitch: false
+  }, opts));
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  let styled = false;
+  const fallback = () => { if (styled) return; styled = true; map.setStyle(FM.BLANK_STYLE); };
+  map.on('style.load', () => { styled = true; FM.scaleText(map, 1.3); });
+  // If the map style can't be reached (no signal, map not saved yet), show a plain background so the house pins still work.
+  map.on('error', () => { if (!styled) fallback(); });
+  setTimeout(() => { if (!styled) fallback(); }, 12000);
+  return map;
+};
+FM.bounds = (pack, extra = []) => {
+  const pts = pack.addresses.filter(a => a.lat != null).map(a => [a.lon, a.lat]).concat(pack.boundary || [], extra);
+  if (!pts.length) return null;
+  let w = 180, s = 90, e = -180, n = -90;
+  for (const [x, y] of pts) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+  return [[w, s], [e, n]];
+};
+FM.boundaryGeoJSON = b => ({ type: 'FeatureCollection', features: b && b.length > 1 ? [{ type: 'Feature', properties: {}, geometry: b.length > 2 ? { type: 'Polygon', coordinates: [[...b, b[0]]] } : { type: 'LineString', coordinates: b } }] : [] });
+FM.addBoundaryLayers = map => {
+  if (map.getSource('boundary')) return;
+  map.addSource('boundary', { type: 'geojson', data: FM.boundaryGeoJSON(null) });
+  map.addLayer({ id: 'boundary-fill', type: 'fill', source: 'boundary', paint: { 'fill-color': '#1d4ed8', 'fill-opacity': 0.07 } });
+  map.addLayer({ id: 'boundary-halo', type: 'line', source: 'boundary', paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 } });
+  map.addLayer({ id: 'boundary-line', type: 'line', source: 'boundary', paint: { 'line-color': '#1d4ed8', 'line-width': 5 } });
+};
+
+/* ---------- offline map download ---------- */
+const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
+const lat2y = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
+FM.saveOffline = async (bbox, onProgress) => {
+  const pad = 0.006; // about 600 m around the territory
+  const [[w, s], [e, n]] = [[bbox[0][0] - pad, bbox[0][1] - pad], [bbox[1][0] + pad, bbox[1][1] + pad]];
+  const cache = await caches.open(FM.TILE_CACHE);
+  const getJSON = async url => { const r = await fetch(url, { cache: 'reload' }); if (!r.ok) throw new Error('HTTP ' + r.status); await cache.put(url, r.clone()); return r.json(); };
+  const style = await getJSON(FM.STYLE_URL);
+  const urls = new Set();
+  for (const src of Object.values(style.sources)) {
+    let tj = src;
+    if (src.url) tj = await getJSON(src.url);
+    if (!tj.tiles) continue;
+    const maxz = Math.min(tj.maxzoom == null ? 14 : tj.maxzoom, 16);
+    for (let z = 0; z <= maxz; z++) {
+      for (let x = lon2x(w, z); x <= lon2x(e, z); x++)
+        for (let y = lat2y(n, z); y <= lat2y(s, z); y++)
+          urls.add(tj.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y));
+    }
+  }
+  const sprites = Array.isArray(style.sprite) ? style.sprite.map(s => s.url) : style.sprite ? [style.sprite] : [];
+  for (const sp of sprites) for (const sfx of ['.json', '.png', '@2x.json', '@2x.png']) urls.add(sp + sfx);
+  if (style.glyphs) {
+    const stacks = new Set();
+    const collect = v => { if (Array.isArray(v) && v.every(x => typeof x === 'string') && v.length) stacks.add(v.join(',')); else if (Array.isArray(v)) v.forEach(collect); else if (v && v.stops) v.stops.forEach(s => collect(s[1])); };
+    for (const l of style.layers) if (l.layout && l.layout['text-font']) collect(l.layout['text-font']);
+    if (!stacks.size) stacks.add('Noto Sans Regular');
+    for (const st of stacks) for (const r of ['0-255', '256-511', '8192-8447'])
+      urls.add(style.glyphs.replace('{fontstack}', encodeURIComponent(st).replace(/%2C/g, ',')).replace('{range}', r));
+  }
+  const list = [...urls]; let done = 0, failed = 0;
+  const worker = async () => {
+    while (list.length) {
+      const u = list.pop();
+      try { const r = await fetch(u); if (r.ok) await cache.put(u, r); else failed++; } catch (e) { failed++; }
+      done++; onProgress && onProgress(done, urls.size);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { total: urls.size, failed };
+};
+
+/* ---------- file share / download ---------- */
+FM.shareOrDownload = async (filename, text, mime, title) => {
+  const file = new File([text], filename, { type: mime });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title }); return 'shared'; }
+    catch (e) { if (e.name === 'AbortError') return 'cancelled'; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = filename;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return 'downloaded';
+};
+
+/* ---------- NW Scheduler export ---------- */
+FM.NWS_COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Name', 'Notes'];
+FM.NWS_STATUS = { 'NotHome': 'Not Home', 'DoNotCall': 'Do Not Call', 'Home': 'At Home', 'NewFromPublisher': 'Available', '': 'Available' };
+FM.cleanStatus = s => FM.NWS_STATUS[s] !== undefined ? FM.NWS_STATUS[s] : s;
+
+/* ---------- service worker ---------- */
+FM.registerSW = () => { if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {}); };
+
+window.FM = FM;

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d4ed8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field Map">
+<title>Field Ministry Map</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <h1 id="title">Field Ministry Map <span class="sub" id="subtitle"></span></h1>
+  <button class="pill hidden" id="offlineTag" type="button">No signal</button>
+</header>
+
+<div id="map"></div>
+<div class="mapbtns" id="mapBtns">
+  <button class="fab" id="btnLocate" type="button">My location</button>
+  <button class="fab" id="btnFit" type="button">Whole territory</button>
+  <button class="fab" id="btnAdd" type="button">Add a house</button>
+</div>
+<svg class="crosshair hidden" id="crosshair" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="14" fill="none" stroke="#b91c1c" stroke-width="4"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#b91c1c" stroke-width="4"/></svg>
+<div class="banner hidden" id="addBanner">
+  <p>Move the map so the red circle is on the new house.</p>
+  <button class="btn primary" id="addHere" type="button">It's here</button>
+  <button class="btn" id="addCancel" type="button">Cancel</button>
+</div>
+
+<section class="view hidden" id="welcomeView"><div class="pad">
+  <div class="card">
+    <h3>No territory yet</h3>
+    <p>Ask your territory servant to send you a territory link. Tap the link and your territory opens here.</p>
+    <p>If you were sent a territory file instead, tap the button below and choose it.</p>
+    <button class="btn primary big" type="button" data-open-file>Open a territory file</button>
+  </div>
+  <div class="card" id="installCard"></div>
+</div></section>
+
+<section class="view hidden" id="listView"><div class="pad">
+  <input type="search" id="search" placeholder="Search by number, street or name" aria-label="Search houses">
+  <div id="list"></div>
+</div></section>
+
+<section class="view hidden" id="notesView"><div class="pad">
+  <p class="hint">Your own notes and visits. They stay on this phone, even after you turn in the territory.</p>
+  <input type="search" id="noteSearch" placeholder="Search by street or name" aria-label="Search my notes">
+  <div id="noteList"></div>
+</div></section>
+
+<section class="view hidden" id="sendView"><div class="pad">
+  <div class="card">
+    <h3>Send to territory servant</h3>
+    <p id="sendSummary"></p>
+    <p class="hint">Only notes you wrote for the territory servant, results like Not home or Do not call, and new houses are sent. Your own notes are never sent.</p>
+    <button class="btn primary big" id="btnSend" type="button">Send file</button>
+    <p class="hint">You need signal to send. Choose Messages or Mail and send it to your territory servant.</p>
+  </div>
+  <div id="sendList"></div>
+</div></section>
+
+<section class="view hidden" id="moreView"><div class="pad">
+  <div class="card">
+    <h3>Print this territory</h3>
+    <p>Prints the map with house numbers and a list with room to write.</p>
+    <label class="row" style="gap:8px;font-size:17px"><input type="checkbox" id="printNotes" style="width:24px;height:24px"> Include my own notes</label>
+    <button class="btn primary big" id="btnPrint" type="button">Print</button>
+  </div>
+  <div class="card">
+    <h3>Map without signal</h3>
+    <p id="offlineStatus">The map for this territory is saved on your phone when you open it with signal.</p>
+    <div class="bar hidden" id="dlBar"><div></div></div>
+    <button class="btn big" id="btnSaveMap" type="button">Save the map again</button>
+  </div>
+  <div class="card">
+    <h3>My territories</h3>
+    <div id="terrList"></div>
+    <button class="btn big" type="button" data-open-file>Open a territory file</button>
+  </div>
+  <div class="card">
+    <h3>Your name</h3>
+    <p class="hint">Added to notes you send, so the territory servant knows who wrote them.</p>
+    <input type="text" id="myName" autocomplete="name" placeholder="Your name">
+  </div>
+  <div class="card" id="installCard2"></div>
+  <div class="card">
+    <h3>Pin colors</h3>
+    <p><span class="tag">White</span> not visited &nbsp; <span class="tag nh">Not home</span> &nbsp; <span class="tag talk">Talked</span> &nbsp; <span class="tag rv">Return visit</span> &nbsp; <span class="tag lit">Left literature</span> &nbsp; <span class="tag dnc">Do not call</span></p>
+  </div>
+  <p class="hint">Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
+</div></section>
+
+<nav class="tabs" aria-label="Sections">
+  <button type="button" data-tab="map" aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>Map</button>
+  <button type="button" data-tab="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 4l9 7v9H3z"/><path d="M9 20v-6h6v6"/></svg>Houses</button>
+  <button type="button" data-tab="notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3h10l4 4v14H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>My notes</button>
+  <button type="button" data-tab="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 21 3l-8 18-2-8z"/></svg>Send</button>
+  <button type="button" data-tab="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>More</button>
+</nav>
+
+<div class="shade hidden" id="shade"></div>
+<section class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="hTitle">
+  <div class="grab"></div>
+  <div class="row" style="align-items:flex-start">
+    <div style="flex:1"><h2 id="hTitle"></h2><p class="who" id="hWho"></p></div>
+    <button class="btn" id="hClose" type="button">Close</button>
+  </div>
+  <div class="quick" id="quick">
+    <button class="q-nh" data-r="nh" type="button">Not home</button>
+    <button class="q-talk" data-r="talk" type="button">Talked</button>
+    <button class="q-rv" data-r="rv" type="button">Return visit</button>
+    <button class="q-lit" data-r="lit" type="button">Left literature</button>
+    <button class="q-dnc" data-r="dnc" type="button" style="grid-column:1/-1">Do not call</button>
+  </div>
+  <ul class="visits" id="hVisits"></ul>
+  <label class="lbl" for="hPersonal">My notes (stay on my phone)</label>
+  <p class="hint">Names, what you talked about, when to come back. Tap the microphone on your keyboard to speak instead of type.</p>
+  <textarea id="hPersonal"></textarea>
+  <label class="lbl" for="hShared">Note for territory servant</label>
+  <p class="hint">For things like "No trespassing", "Speaks Spanish", "Business" or a wrong address.</p>
+  <textarea id="hShared"></textarea>
+  <button class="btn big primary" id="hDone" type="button">Done</button>
+</section>
+
+<section class="sheet hidden" id="addSheet" role="dialog" aria-modal="true" aria-labelledby="aTitle">
+  <div class="grab"></div>
+  <h2 id="aTitle">Add a new house</h2>
+  <label class="lbl" for="nNum">House number</label><input type="text" id="nNum" inputmode="numeric" autocomplete="off">
+  <label class="lbl" for="nSt">Street</label><select id="nSt"></select>
+  <input type="text" id="nStOther" class="hidden" placeholder="Street name" style="margin-top:8px">
+  <button class="btn big primary" id="nSave" type="button">Add house</button>
+  <button class="btn big" id="nCancel" type="button">Cancel</button>
+</section>
+
+<div class="toast hidden" id="toast" role="status"></div>
+<input type="file" id="fileInput" accept=".json,application/json,.fmt,text/plain" class="hidden">
+<div id="printArea"></div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="common.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

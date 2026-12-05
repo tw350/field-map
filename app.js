@@ -1,0 +1,368 @@
+/* Field Ministry Map: publisher side. */
+{
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = FM.esc;
+
+const RESULTS = {
+  nh: { label: 'Not home', status: 'Not Home' },
+  talk: { label: 'Talked', status: 'At Home' },
+  rv: { label: 'Return visit', status: 'At Home' },
+  lit: { label: 'Left literature', status: null },
+  dnc: { label: 'Do not call', status: 'Do Not Call' }
+};
+
+/* ---------- saved data ---------- */
+let territories = FM.load('fm.territories', {});   // key -> pack
+let current = FM.load('fm.current', null);         // key
+let notes = FM.load('fm.notes', {});               // "key:addrId" -> {personal, shared, sharedDate, visits:[{d,r}], addr, name, terr}
+let newHouses = FM.load('fm.new', {});             // key -> [{id,num,st,lat,lon}]
+let settings = FM.load('fm.settings', { name: '' });
+const saveAll = () => {
+  const ok = FM.save('fm.notes', notes) && FM.save('fm.new', newHouses) && FM.save('fm.territories', territories) && FM.save('fm.current', current);
+  if (!ok) toast('Could not save. Your phone may be out of storage space.');
+};
+
+const pack = () => territories[current] || null;
+const houses = () => { const p = pack(); if (!p) return []; return p.addresses.concat((newHouses[current] || []).map(h => Object.assign({ isNew: true, city: '', zip: '', state: '', name: '', type: 'House', status: 'Available', notes: '' }, h))); };
+const nkey = h => `${current}:${h.id}`;
+const noteOf = h => notes[nkey(h)] || null;
+const ensureNote = h => {
+  const k = nkey(h);
+  if (!notes[k]) notes[k] = { personal: '', shared: '', sharedDate: '', visits: [] };
+  Object.assign(notes[k], { addr: `${h.num} ${h.st}`, name: h.name || '', terr: FM.packTitle(pack()) });
+  return notes[k];
+};
+const lastResult = h => { const n = noteOf(h); if (n && n.visits.length) return n.visits[n.visits.length - 1].r; return /do ?not ?call|^dnc$/i.test(h.status || '') ? 'dnc' : ''; };
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); }
+
+/* ---------- tabs ---------- */
+let tab = 'map';
+function showTab(name) {
+  tab = name;
+  $$('.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === name ? 'true' : 'false'));
+  const noTerr = !pack();
+  $('#welcomeView').classList.toggle('hidden', !(noTerr && (name === 'map' || name === 'list' || name === 'send')));
+  $('#map').style.visibility = name === 'map' && !noTerr ? 'visible' : 'hidden';
+  $('#mapBtns').classList.toggle('hidden', name !== 'map' || noTerr);
+  $('#listView').classList.toggle('hidden', name !== 'list' || noTerr);
+  $('#notesView').classList.toggle('hidden', name !== 'notes');
+  $('#sendView').classList.toggle('hidden', name !== 'send' || noTerr);
+  $('#moreView').classList.toggle('hidden', name !== 'more');
+  if (name === 'list') renderList();
+  if (name === 'notes') renderNotes();
+  if (name === 'send') renderSend();
+  if (name === 'more') renderMore();
+  if (name === 'map' && map) map.resize();
+}
+$$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+/* ---------- map ---------- */
+let map = null, markers = {}, meMarker = null, watchId = null, selected = null;
+function initMap() {
+  if (map) return;
+  map = FM.makeMap('map');
+  map.on('style.load', () => { FM.addBoundaryLayers(map); drawTerritory(true); });
+  map.once('idle', () => { map.resize(); fitTerritory(false); });
+  const zoomClass = () => { const z = map.getZoom(); const el = map.getContainer(); el.classList.toggle('far', z < 15.6); el.classList.toggle('mid', z >= 15.6 && z < 16.6); };
+  map.on('zoom', zoomClass); zoomClass();
+}
+function drawTerritory(fit) {
+  if (!map || !pack()) return;
+  try { const src = map.getSource('boundary'); if (src) src.setData(FM.boundaryGeoJSON(pack().boundary)); } catch (e) {}
+  Object.values(markers).forEach(m => m.remove()); markers = {};
+  for (const h of houses()) {
+    if (h.lat == null) continue;
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'pin'; el.textContent = h.num;
+    el.setAttribute('aria-label', `${h.num} ${h.st}`);
+    el.addEventListener('click', e => { e.stopPropagation(); openHouse(h); });
+    markers[h.id] = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([h.lon, h.lat]).addTo(map);
+    paintPin(h);
+  }
+  if (fit) fitTerritory(false);
+}
+function paintPin(h) {
+  const m = markers[h.id]; if (!m) return;
+  const el = m.getElement(); el.className = 'pin ' + lastResult(h) + (h.isNew ? ' newhouse' : '') + (selected && selected.id === h.id ? ' sel' : '');
+}
+function fitTerritory(animate = true) {
+  const b = FM.bounds(pack()); if (!b || !map) return;
+  map.fitBounds(b, { padding: { top: 50, bottom: 50, left: 60, right: 60 }, maxZoom: 17, animate });
+}
+$('#btnFit').addEventListener('click', () => fitTerritory());
+$('#btnLocate').addEventListener('click', () => {
+  if (!navigator.geolocation) return toast('This phone cannot share its location.');
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; meMarker && meMarker.remove(); meMarker = null; $('#btnLocate').textContent = 'My location'; return; }
+  toast('Finding your location…');
+  let first = true;
+  watchId = navigator.geolocation.watchPosition(p => {
+    const ll = [p.coords.longitude, p.coords.latitude];
+    if (!meMarker) { const d = document.createElement('div'); d.style.cssText = 'width:22px;height:22px;border-radius:50%;background:#2563eb;border:4px solid #fff;box-shadow:0 0 0 2px #2563eb,0 2px 6px rgba(0,0,0,.4)'; meMarker = new maplibregl.Marker({ element: d }).setLngLat(ll).addTo(map); }
+    else meMarker.setLngLat(ll);
+    if (first) { map.easeTo({ center: ll, zoom: Math.max(map.getZoom(), 16.5) }); first = false; }
+  }, () => { toast('Location is turned off. You can allow it in your phone settings.'); watchId = null; $('#btnLocate').textContent = 'My location'; }, { enableHighAccuracy: true, maximumAge: 5000 });
+  $('#btnLocate').textContent = 'Hide my location';
+});
+
+/* ---------- house sheet ---------- */
+function openHouse(h) {
+  const prev = selected; selected = h;
+  if (prev) paintPin(prev); paintPin(h);
+  $('#hTitle').textContent = `${h.num} ${h.st}`;
+  $('#hWho').textContent = [h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
+  const n = noteOf(h) || { personal: '', shared: '', visits: [] };
+  $('#hPersonal').value = n.personal || '';
+  $('#hShared').value = n.shared || '';
+  renderVisits(h);
+  $('#sheet').classList.remove('hidden'); $('#shade').classList.remove('hidden');
+  $('#sheet').scrollTop = 0;
+  if (tab === 'map' && h.lat != null) map.easeTo({ center: [h.lon, h.lat], offset: [0, -window.innerHeight * 0.22], zoom: Math.max(map.getZoom(), 17) });
+}
+function renderVisits(h) {
+  const n = noteOf(h), last = lastResult(h);
+  $$('#quick button').forEach(b => b.classList.toggle('on', b.dataset.r === last));
+  const v = n ? n.visits.slice().reverse() : [];
+  $('#hVisits').innerHTML = v.map((x, i) => `<li><span><span class="tag ${x.r}">${esc(RESULTS[x.r].label)}</span> ${esc(x.d)}</span>${i === 0 ? '<button class="btn" type="button" id="undo" style="min-height:40px;padding:4px 12px;font-size:16px">Undo</button>' : ''}</li>`).join('');
+  const u = $('#undo'); if (u) u.addEventListener('click', () => { n.visits.pop(); saveAll(); renderVisits(h); paintPin(h); toast('Removed'); });
+}
+function closeHouse() {
+  if (!selected) return;
+  saveText(); const h = selected; selected = null; paintPin(h);
+  $('#sheet').classList.add('hidden'); $('#shade').classList.add('hidden');
+  if (tab === 'list') renderList();
+  if (tab === 'notes') renderNotes();
+}
+function saveText() {
+  const h = selected; if (!h) return;
+  const p = $('#hPersonal').value.trim(), s = $('#hShared').value.trim();
+  const n = noteOf(h);
+  if (!n && !p && !s) return;
+  const m = ensureNote(h);
+  if (m.shared !== s) m.sharedDate = FM.today();
+  m.personal = p; m.shared = s; saveAll();
+}
+$$('#quick button').forEach(b => b.addEventListener('click', () => {
+  const h = selected; if (!h) return;
+  const n = ensureNote(h);
+  n.visits.push({ d: FM.today(), r: b.dataset.r });
+  saveText(); saveAll(); renderVisits(h); paintPin(h);
+  toast(`${RESULTS[b.dataset.r].label} – saved`);
+}));
+['#hPersonal', '#hShared'].forEach(s => $(s).addEventListener('input', () => { clearTimeout(window._st); window._st = setTimeout(saveText, 600); }));
+$('#hClose').addEventListener('click', closeHouse);
+$('#hDone').addEventListener('click', closeHouse);
+$('#shade').addEventListener('click', () => { closeHouse(); $('#addSheet').classList.add('hidden'); $('#shade').classList.add('hidden'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveText(); });
+
+/* ---------- add a house ---------- */
+$('#btnAdd').addEventListener('click', () => { ['#crosshair', '#addBanner'].forEach(s => $(s).classList.remove('hidden')); $('#mapBtns').classList.add('hidden'); });
+const endAdd = () => { ['#crosshair', '#addBanner'].forEach(s => $(s).classList.add('hidden')); $('#mapBtns').classList.remove('hidden'); };
+$('#addCancel').addEventListener('click', endAdd);
+let addAt = null;
+const closeAdd = () => { $('#addSheet').classList.add('hidden'); $('#shade').classList.add('hidden'); };
+$('#addHere').addEventListener('click', () => {
+  addAt = map.getCenter(); endAdd();
+  const streets = [...new Set(pack().addresses.map(a => a.st))].sort();
+  $('#nSt').innerHTML = streets.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="">Other street…</option>';
+  $('#nNum').value = ''; $('#nStOther').value = ''; $('#nStOther').classList.add('hidden');
+  $('#shade').classList.remove('hidden'); $('#addSheet').classList.remove('hidden');
+  setTimeout(() => $('#nNum').focus(), 50);
+});
+$('#nSt').addEventListener('change', e => $('#nStOther').classList.toggle('hidden', e.target.value !== ''));
+$('#nCancel').addEventListener('click', closeAdd);
+$('#nSave').addEventListener('click', () => {
+  const num = $('#nNum').value.trim(), st = ($('#nSt').value || $('#nStOther').value).trim();
+  if (!num || !st) return toast('Please enter the house number and street.');
+  const h = { id: FM.uid(), num, st, lat: +addAt.lat.toFixed(6), lon: +addAt.lng.toFixed(6) };
+  (newHouses[current] = newHouses[current] || []).push(h);
+  saveAll(); closeAdd(); drawTerritory(false);
+  $('#subtitle').textContent = `${houses().length} houses`;
+  openHouse(houses().find(x => x.id === h.id));
+});
+
+/* ---------- houses list ---------- */
+const byStreet = list => {
+  const g = {};
+  for (const h of list) (g[h.st] = g[h.st] || []).push(h);
+  return Object.keys(g).sort().map(st => [st, g[st].sort((a, b) => (parseInt(a.num) || 0) - (parseInt(b.num) || 0))]);
+};
+function renderList() {
+  const q = $('#search').value.trim().toLowerCase();
+  const list = houses().filter(h => !q || `${h.num} ${h.st} ${h.name}`.toLowerCase().includes(q));
+  $('#list').innerHTML = list.length ? byStreet(list).map(([st, hs]) => `<div class="street">${esc(st)}</div>` + hs.map(h => {
+    const r = lastResult(h), n = noteOf(h);
+    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(RESULTS[r].label)}</span>` : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
+  }).join('')).join('') : '<p class="empty">No houses match.</p>';
+  $$('#list .item').forEach(b => b.addEventListener('click', () => openHouse(houses().find(h => h.id === b.dataset.id))));
+}
+$('#search').addEventListener('input', renderList);
+
+/* ---------- my notes (all territories) ---------- */
+function renderNotes() {
+  const q = $('#noteSearch').value.trim().toLowerCase();
+  const items = Object.entries(notes).filter(([, n]) => (n.personal || n.visits.length || n.shared) && (!q || `${n.addr} ${n.name} ${n.personal} ${n.terr}`.toLowerCase().includes(q)));
+  items.sort((a, b) => (a[1].addr || '').localeCompare(b[1].addr || '', undefined, { numeric: true }));
+  $('#noteList').innerHTML = items.length ? items.map(([k, n]) => {
+    const last = n.visits[n.visits.length - 1];
+    const here = k.startsWith(current + ':');
+    return `<div class="card"${here ? ` data-k="${esc(k)}" role="button" tabindex="0"` : ''}><h3>${esc(n.addr)}</h3><p class="hint">${esc(n.terr || '')}${n.name ? ' · ' + esc(n.name) : ''}${last ? ` · <span class="tag ${last.r}">${esc(RESULTS[last.r].label)}</span> ${esc(last.d)}` : ''}</p>${n.personal ? `<p>${esc(n.personal)}</p>` : ''}${n.shared ? `<p class="hint">For territory servant: ${esc(n.shared)}</p>` : ''}</div>`;
+  }).join('') : '<p class="empty">No notes yet. Tap a house on the map to add one.</p>';
+  $$('#noteList [data-k]').forEach(c => c.addEventListener('click', () => { const id = c.dataset.k.slice(current.length + 1); const h = houses().find(x => String(x.id) === id); if (h) openHouse(h); }));
+}
+$('#noteSearch').addEventListener('input', renderNotes);
+
+/* ---------- send to territory servant ---------- */
+function changes() {
+  const p = pack(), out = [], who = (settings.name || '').trim();
+  for (const h of houses()) {
+    const n = noteOf(h), last = n && n.visits.length ? n.visits[n.visits.length - 1] : null;
+    const status = last && RESULTS[last.r].status ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
+    const statusChanged = last && RESULTS[last.r].status && RESULTS[last.r].status !== FM.cleanStatus(h.status || '');
+    if (!h.isNew && !statusChanged && !(n && n.shared)) continue;
+    const add = n && n.shared ? `${n.sharedDate || FM.today()}${who ? ' ' + who : ''}: ${n.shared}` : '';
+    out.push({ h, n, status, row: {
+      TerritoryID: p.tid, TerritoryNumber: p.num, CategoryCode: p.cat, Category: p.catName || p.cat,
+      TerritoryAddressID: h.isNew ? '' : h.id, Type: h.type || 'House', Status: status || 'Available',
+      Latitude: h.lat == null ? '' : h.lat, Longitude: h.lon == null ? '' : h.lon,
+      Number: h.num, Street: h.st, Suburb: h.city || (p.addresses[0] || {}).city || '', PostalCode: h.zip || (p.addresses[0] || {}).zip || '',
+      State: h.state || (p.addresses[0] || {}).state || '', Name: h.name || '', Notes: [h.notes, add].filter(Boolean).join(' | ')
+    } });
+  }
+  return out;
+}
+function renderSend() {
+  const c = changes();
+  $('#sendSummary').textContent = c.length ? `${c.length} ${c.length === 1 ? 'house has' : 'houses have'} something to send.` : 'Nothing to send yet.';
+  $('#btnSend').disabled = !c.length;
+  $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
+}
+$('#btnSend').addEventListener('click', async () => {
+  const c = changes(); if (!c.length) return;
+  const p = pack();
+  const csv = FM.toCSV(FM.NWS_COLS, c.map(x => x.row));
+  const r = await FM.shareOrDownload(`Territory ${p.cat}-${p.num} notes ${FM.isoDay()}.csv`, csv, 'text/csv', `Territory ${FM.packTitle(p)} notes`);
+  if (r === 'downloaded') toast('The file was saved. Send it to your territory servant by email or text.', 5000);
+  if (r === 'shared') toast('Sent. Thank you!');
+});
+
+/* ---------- more: territories, offline, name, install ---------- */
+function renderMore() {
+  const keys = Object.keys(territories);
+  $('#terrList').innerHTML = keys.length ? keys.map(k => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><strong>${esc(FM.packTitle(territories[k]))}${k === current ? ' (open)' : ''}</strong><span class="row">${k !== current ? `<button class="btn" type="button" data-use="${esc(k)}">Open</button>` : ''}<button class="btn danger" type="button" data-del="${esc(k)}">Turn in</button></span></div>`).join('') : '<p class="hint">None yet.</p>';
+  $$('[data-use]').forEach(b => b.addEventListener('click', () => { current = b.dataset.use; saveAll(); startTerritory(); showTab('map'); }));
+  $$('[data-del]').forEach(b => b.addEventListener('click', () => confirmBox(`Turn in ${FM.packTitle(territories[b.dataset.del])}? Send your notes to the territory servant first. Your own notes stay on this phone.`, 'Turn in', () => {
+    delete territories[b.dataset.del]; delete newHouses[b.dataset.del];
+    if (current === b.dataset.del) current = Object.keys(territories)[0] || null;
+    saveAll(); startTerritory(); renderMore();
+  })));
+  $('#myName').value = settings.name || '';
+  const p = pack();
+  $('#offlineStatus').textContent = p && p.savedAt ? `Map saved on this phone ${p.savedAt}.` : 'The map for this territory is saved on your phone when you open it with signal.';
+  $('#btnSaveMap').disabled = !p;
+  $('#btnPrint').disabled = !p;
+}
+$('#myName').addEventListener('input', e => { settings.name = e.target.value; FM.save('fm.settings', settings); });
+function confirmBox(text, yes, fn) {
+  const d = document.createElement('div'); d.className = 'banner'; d.style.zIndex = 70; d.style.top = '30%';
+  d.innerHTML = `<p>${esc(text)}</p><button class="btn primary" type="button">${esc(yes)}</button><button class="btn" type="button">Cancel</button>`;
+  const [ok, no] = d.querySelectorAll('button'); ok.onclick = () => { d.remove(); fn(); }; no.onclick = () => d.remove();
+  document.body.appendChild(d);
+}
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+function renderInstall() {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const html = isStandalone() ? '' : `<h3>Put the app on your home screen</h3><p>${ios ? 'In Safari, tap the Share button (square with an arrow), then <strong>Add to Home Screen</strong>.' : 'In Chrome, tap the menu (three dots), then <strong>Install app</strong> or <strong>Add to Home screen</strong>.'}</p><p class="hint">Opened from the home screen, the app keeps your map and notes saved.</p>`;
+  ['#installCard', '#installCard2'].forEach(s => { $(s).innerHTML = html; $(s).classList.toggle('hidden', !html); });
+}
+
+async function saveMapNow(quiet) {
+  const p = pack(); if (!p) return;
+  const b = FM.bounds(p); if (!b) return;
+  if (!navigator.onLine) { if (!quiet) toast('You need signal to save the map.'); return; }
+  const bar = $('#dlBar'); bar.classList.remove('hidden');
+  try {
+    const r = await FM.saveOffline(b, (d, t) => { bar.firstElementChild.style.width = Math.round(d / t * 100) + '%'; });
+    p.savedAt = FM.today(); saveAll(); renderMore();
+    toast(r.failed ? `Map saved, but ${r.failed} pieces were missing. Try again with better signal.` : 'Map saved. It will work without signal.', 4500);
+  } catch (e) { toast('Could not save the map. Try again with better signal.'); }
+  bar.classList.add('hidden');
+}
+$('#btnSaveMap').addEventListener('click', () => saveMapNow(false));
+
+/* ---------- print ---------- */
+$('#btnPrint').addEventListener('click', async () => {
+  const p = pack(); if (!p) return;
+  showTab('map'); fitTerritory(false);
+  toast('Getting the map ready to print…');
+  await new Promise(r => { map.once('idle', r); setTimeout(r, 4000); });
+  const src = map.getCanvas(), dpr = src.width / src.clientWidth;
+  const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
+  const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
+  g.font = `800 ${13 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const h of houses()) {
+    if (h.lat == null) continue;
+    const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = (pt.y - 13) * dpr;
+    const w = g.measureText(h.num).width + 10 * dpr, ht = 20 * dpr;
+    g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 2 * dpr;
+    g.beginPath(); g.roundRect ? g.roundRect(x - w / 2, y - ht / 2, w, ht, ht / 2) : g.rect(x - w / 2, y - ht / 2, w, ht); g.fill(); g.stroke();
+    g.fillStyle = '#000'; g.fillText(h.num, x, y + dpr);
+  }
+  const withNotes = $('#printNotes').checked;
+  const rows = byStreet(houses()).flatMap(([st, hs]) => hs.map(h => { const n = noteOf(h); return `<tr><td><strong>${esc(h.num)}</strong></td><td>${esc(st)}</td><td>${esc(h.name || '')}${withNotes && n && n.personal ? `<br><em>${esc(n.personal)}</em>` : ''}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>`; })).join('');
+  $('#printArea').innerHTML = `<h1>Territory ${esc(FM.packTitle(p))}</h1><p>${houses().length} houses · printed ${esc(FM.today())}</p><img alt="Territory map" src="${cv.toDataURL('image/png')}"><table><thead><tr><th>No.</th><th>Street</th><th>Name</th><th>Date</th><th>Date</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const img = $('#printArea img'); if (!img.complete) await new Promise(r => img.onload = r);
+  window.print();
+});
+
+/* ---------- loading territories ---------- */
+function installPack(p) {
+  const k = FM.packKey(p);
+  const had = !!territories[k];
+  p.savedAt = had ? territories[k].savedAt : null;
+  territories[k] = p; current = k; saveAll();
+  toast(`Territory ${FM.packTitle(p)} ${had ? 'updated' : 'added'}.`);
+  startTerritory(); showTab('map');
+  if (navigator.onLine) setTimeout(() => saveMapNow(true), 1500);
+}
+async function fromHash() {
+  const m = location.hash.match(/^#t=(.+)$/); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try { installPack(await FM.decodePack(m[1])); }
+  catch (e) { toast('That territory link could not be opened. Ask your territory servant to send it again.', 6000); }
+}
+$$('[data-open-file]').forEach(b => b.addEventListener('click', () => $('#fileInput').click()));
+$('#fileInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const t = (await f.text()).trim();
+    let p;
+    if (t.startsWith('{')) { const j = JSON.parse(t); p = j.a ? FM.packExpand(j) : j; }
+    else { const m = t.match(/#t=([\w-]+)/) || t.match(/^([zj][\w-]+)$/); p = await FM.decodePack(m[1]); }
+    if (!p || !p.addresses) throw new Error('bad');
+    installPack(p);
+  } catch (err) { toast('That file is not a territory file.'); }
+});
+
+function startTerritory() {
+  const p = pack();
+  $('#title').firstChild.textContent = p ? `Territory ${FM.packTitle(p)} ` : 'Field Ministry Map ';
+  $('#subtitle').textContent = p ? `${houses().length} houses` : '';
+  if (p) { initMap(); drawTerritory(true); }
+  showTab(tab);
+}
+
+/* ---------- online / offline ---------- */
+const net = () => $('#offlineTag').classList.toggle('hidden', navigator.onLine);
+addEventListener('online', net); addEventListener('offline', net);
+addEventListener('hashchange', fromHash);
+
+/* ---------- start ---------- */
+FM.registerSW(); FM.askPersist(); net(); renderInstall();
+startTerritory();
+fromHash();
+}
