@@ -35,9 +35,14 @@
 <section class="view hidden" id="welcomeView"><div class="pad">
   <div class="card">
     <h3>No territory yet</h3>
-    <p>Ask your territory servant to send you a territory link. Tap the link and your territory opens here.</p>
-    <p>If you were sent a territory file instead, tap the button below and choose it.</p>
-    <button class="btn primary big" type="button" data-open-file>Open a territory file</button>
+    <p>Your territory servant sends you a territory link by email or text.</p>
+    <label class="lbl" for="pasteBox1">Paste a territory link</label>
+    <p class="hint">In the email, press and hold the territory link, tap <strong>Copy</strong>, then come back here and tap <strong>Paste</strong>.</p>
+    <div class="row"><button class="btn primary" type="button" data-paste="pasteBox1" style="flex:1">Paste</button></div>
+    <textarea id="pasteBox1" class="pasteBox" placeholder="…or press and hold here and choose Paste" style="min-height:60px;margin-top:8px"></textarea>
+    <button class="btn big" type="button" data-open-paste="pasteBox1">Open territory</button>
+    <p class="hint" style="margin-top:14px">Sent a territory file instead?</p>
+    <button class="btn big" type="button" data-open-file>Open a territory file</button>
   </div>
   <div class="card" id="installCard"></div>
 </div></section>
@@ -80,6 +85,11 @@
   <div class="card">
     <h3>My territories</h3>
     <div id="terrList"></div>
+    <label class="lbl" for="pasteBox2">Paste a territory link</label>
+    <p class="hint">In the email, press and hold the territory link, tap <strong>Copy</strong>, then come back here and tap <strong>Paste</strong>.</p>
+    <div class="row"><button class="btn primary" type="button" data-paste="pasteBox2" style="flex:1">Paste</button></div>
+    <textarea id="pasteBox2" class="pasteBox" placeholder="…or press and hold here and choose Paste" style="min-height:60px;margin-top:8px"></textarea>
+    <button class="btn big" type="button" data-open-paste="pasteBox2">Open territory</button>
     <button class="btn big" type="button" data-open-file>Open a territory file</button>
   </div>
   <div class="card">

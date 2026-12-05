@@ -333,6 +333,18 @@ async function fromHash() {
   try { installPack(await FM.decodePack(m[1])); }
   catch (e) { toast('That territory link could not be opened. Ask your territory servant to send it again.', 6000); }
 }
+async function openPasted(text) {
+  const m = String(text || '').match(/#t=([\w-]+)/) || String(text || '').trim().match(/^([zj][\w-]{20,})$/);
+  if (!m) return toast('That doesn\'t look like a territory link. Copy the whole link from the email and try again.', 6000);
+  try { installPack(await FM.decodePack(m[1])); $$('.pasteBox').forEach(b => b.value = ''); }
+  catch (e) { toast('That territory link could not be opened. Copy the whole link and try again.', 6000); }
+}
+$$('[data-paste]').forEach(b => b.addEventListener('click', async () => {
+  try { const t = await navigator.clipboard.readText(); if (t) return openPasted(t); } catch (e) {}
+  const box = $('#' + b.dataset.paste); box.focus(); toast('Press and hold in the box below, then tap Paste.', 5000);
+}));
+$$('[data-open-paste]').forEach(b => b.addEventListener('click', () => openPasted($('#' + b.dataset.openPaste).value)));
+$$('.pasteBox').forEach(b => b.addEventListener('input', () => { if (/#t=[\w-]{20,}/.test(b.value)) openPasted(b.value); }));
 $$('[data-open-file]').forEach(b => b.addEventListener('click', () => $('#fileInput').click()));
 $('#fileInput').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
