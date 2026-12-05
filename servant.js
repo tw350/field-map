@@ -314,6 +314,24 @@ $('#mkPins').addEventListener('click', () => {
   toast(`${out.length} addresses in the file. Import it into NW Scheduler.`);
 });
 
+/* ---------- backup ---------- */
+$('#backup').addEventListener('click', () => {
+  FM.shareOrDownload(`Field Map territory servant backup ${FM.isoDay()}.json`, JSON.stringify({ fieldMapBackup: 1, saved: FM.isoDay(), state: S }), 'application/json', 'Field Map backup');
+  toast('Backup saved to your Downloads folder. Copy it to your flash drive.', 5000);
+});
+$('#restoreBk').addEventListener('click', () => $('#fBackup').click());
+$('#fBackup').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (!j.fieldMapBackup || !j.state || !j.state.terr) throw new Error('bad');
+    const n = Object.keys(j.state.terr).length;
+    // Territories in the backup replace the same territories here; others here are kept.
+    Object.assign(S.terr, j.state.terr); S.current = S.current || j.state.current; save(); render(true);
+    toast(`Backup from ${j.saved || 'earlier'} restored (${n} ${n === 1 ? 'territory' : 'territories'}).`, 5000);
+  } catch (err) { toast('That file is not a Field Map backup.'); }
+});
+
 for (const t of Object.values(S.terr)) if ((t.county || []).length && (t.nws || []).length) relink(t);
 save();
 FM.registerSW(); FM.askPersist();

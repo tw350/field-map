@@ -91,6 +91,12 @@
       <label class="row" style="gap:8px;font-size:17px"><input type="checkbox" id="addMissing" style="width:24px;height:24px"> Also add houses NW Scheduler doesn't have yet</label>
       <button class="btn" type="button" id="mkPins">Make NW Scheduler file</button>
     </section>
+    <section class="step">
+      <h2>Backup</h2>
+      <p>Your boundaries and houses are kept in this browser only. Save a backup file and keep it with your other backups.</p>
+      <button class="btn" type="button" id="backup">Save backup</button>
+      <button class="btn" type="button" id="restoreBk">Restore backup</button>
+    </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
   </div>
@@ -98,6 +104,7 @@
 </div>
 <div class="toast hidden" id="toast" role="status"></div>
 <input type="file" id="fNws" accept=".csv,text/csv" class="hidden">
+<input type="file" id="fBackup" accept=".json,application/json" class="hidden">
 <input type="file" id="fKml" accept=".kml,.xml,application/vnd.google-earth.kml+xml" class="hidden">
 <script src="vendor/maplibre-gl.js"></script>
 <script src="common.js"></script>
