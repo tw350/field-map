@@ -300,45 +300,53 @@ let printing = false;
    share sheet (Print, Save to Files, Mail) or downloads it on a computer. Works in home-screen apps. */
 async function makePdf(p) {
   showTab('map');
-  // Take the picture in a landscape box, whatever shape the phone screen is.
+  // Page 1 is the map alone, filling a letter sheet. Turn the sheet sideways when the territory is wider than tall.
+  const bb = FM.bounds(p), midLat = (bb[0][1] + bb[1][1]) / 2;
+  const land = (bb[1][0] - bb[0][0]) * Math.cos(midLat * Math.PI / 180) > (bb[1][1] - bb[0][1]);
+  const PW = land ? 792 : 612, PH = land ? 612 : 792, M = 30, TH = 30; // page, margin, title band (pt)
+  const boxW = PW - 2 * M, boxH = PH - 2 * M - TH;
   const el = $('#map'), old = el.getAttribute('style') || '';
-  el.style.bottom = 'auto'; el.style.width = '900px'; el.style.height = '640px'; map.resize();
+  const pxW = 1100, pxH = Math.round(pxW * boxH / boxW);
+  el.style.bottom = 'auto'; el.style.width = pxW + 'px'; el.style.height = pxH + 'px'; map.resize();
   const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label'];
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
-  fitTerritory(false);
-  await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 5000); });
+  map.fitBounds(bb, { padding: 40, animate: false, maxZoom: 18 });
+  await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 6000); });
   const src = map.getCanvas(), dpr = src.width / src.clientWidth;
   const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
   const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
-  g.font = `700 ${12 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `700 ${15 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const h of houses()) {
     if (h.lat == null) continue;
     const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr;
     g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5 * dpr;
-    g.beginPath(); g.arc(x, y, 3.5 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
-    g.lineWidth = 3.5 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
-    g.strokeText(h.num, x, y - 10 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 10 * dpr);
+    g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.lineWidth = 4 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
+    g.strokeText(h.num, x, y - 12 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 12 * dpr);
   }
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
   el.setAttribute('style', old); map.resize(); fitTerritory(false);
 
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
-  const M = 36, W = 612 - 2 * M, title = `Territory ${FM.packTitle(p)}`;
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(title, M, M + 14);
+  const doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: land ? 'landscape' : 'portrait' });
+  const title = `Territory ${FM.packTitle(p)}`;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(title, M, M + 16);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  doc.text(`${houses().length} houses  ·  printed ${FM.today()}`, M, M + 30);
-  const ih = W * cv.height / cv.width;
-  doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', M, M + 40, W, ih);
-  doc.setDrawColor(0); doc.rect(M, M + 40, W, ih);
+  doc.text(`${houses().length} houses  ·  printed ${FM.today()}`, PW - M, M + 16, { align: 'right' });
+  doc.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', M, M + TH, boxW, boxH);
+  doc.setDrawColor(0); doc.rect(M, M + TH, boxW, boxH);
 
+  // House list on letter portrait pages after the map.
+  doc.addPage('letter', 'portrait');
+  const LM = 36, title2 = `${title}: houses`;
   const withNotes = $('#printNotes').checked;
   const cols = withNotes ? [['No.', 44], ['Street', 150], ['My notes', 196], ['Date', 50], ['Date', 50], ['Date', 50]]
                          : [['No.', 50], ['Street', 220], ['Date', 90], ['Date', 90], ['Date', 90]];
-  let y = M + 40 + ih + 18;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text(title2, LM, LM + 10);
+  let y = LM + 22;
   const header = () => {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
-    let x = M; for (const [t, w] of cols) { doc.rect(x, y, w, 18); doc.text(t, x + 4, y + 12); x += w; }
+    let x = LM; for (const [t, w] of cols) { doc.rect(x, y, w, 18); doc.text(t, x + 4, y + 12); x += w; }
     y += 18; doc.setFont('helvetica', 'normal');
   };
   header();
@@ -346,8 +354,8 @@ async function makePdf(p) {
     const n = noteOf(h);
     const noteLines = withNotes && n && n.personal ? doc.splitTextToSize(n.personal, cols[2][1] - 8).slice(0, 4) : [];
     const rh = Math.max(20, 8 + noteLines.length * 11);
-    if (y + rh > 792 - M) { doc.addPage(); y = M; header(); }
-    let x = M;
+    if (y + rh > 792 - LM) { doc.addPage('letter', 'portrait'); y = LM; header(); }
+    let x = LM;
     cols.forEach(([t, w], i) => {
       doc.rect(x, y, w, rh);
       const v = i === 0 ? h.num : i === 1 ? st : (withNotes && i === 2) ? noteLines : '';
