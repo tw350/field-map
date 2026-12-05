@@ -290,32 +290,82 @@ $('#btnSaveMap').addEventListener('click', () => saveMapNow(false));
 
 /* ---------- print ---------- */
 $('#btnPrint').addEventListener('click', async () => {
-  const p = pack(); if (!p) return;
+  const p = pack(); if (!p || printing) return;
+  printing = true; $('#btnPrint').disabled = true; $('#btnPrint').textContent = 'Making the PDF…';
+  try { await makePdf(p); } catch (e) { toast('Could not make the printout. Try again.'); }
+  printing = false; $('#btnPrint').disabled = false; $('#btnPrint').textContent = 'Print';
+});
+let printing = false;
+/* Builds a letter-size PDF (map with house numbers + list with room to write), then opens the phone's
+   share sheet (Print, Save to Files, Mail) or downloads it on a computer. Works in home-screen apps. */
+async function makePdf(p) {
   showTab('map');
+  // Take the picture in a landscape box, whatever shape the phone screen is.
+  const el = $('#map'), old = el.getAttribute('style') || '';
+  el.style.bottom = 'auto'; el.style.width = '900px'; el.style.height = '640px'; map.resize();
   const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label'];
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
   fitTerritory(false);
-  toast('Getting the map ready to print…');
-  await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 4000); });
+  await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 5000); });
   const src = map.getCanvas(), dpr = src.width / src.clientWidth;
   const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
   const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
-  g.font = `800 ${13 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `700 ${12 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const h of houses()) {
     if (h.lat == null) continue;
     const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr;
-    g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 2 * dpr;
-    g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
-    g.lineWidth = 4 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
-    g.strokeText(h.num, x, y - 11 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 11 * dpr);
+    g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5 * dpr;
+    g.beginPath(); g.arc(x, y, 3.5 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.lineWidth = 3.5 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
+    g.strokeText(h.num, x, y - 10 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 10 * dpr);
   }
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
+  el.setAttribute('style', old); map.resize(); fitTerritory(false);
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const M = 36, W = 612 - 2 * M, title = `Territory ${FM.packTitle(p)}`;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(title, M, M + 14);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text(`${houses().length} houses  ·  printed ${FM.today()}`, M, M + 30);
+  const ih = W * cv.height / cv.width;
+  doc.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', M, M + 40, W, ih);
+  doc.setDrawColor(0); doc.rect(M, M + 40, W, ih);
+
   const withNotes = $('#printNotes').checked;
-  const rows = byStreet(houses()).flatMap(([st, hs]) => hs.map(h => { const n = noteOf(h); return `<tr><td><strong>${esc(h.num)}</strong></td><td>${esc(st)}</td><td>${esc(h.name || '')}${withNotes && n && n.personal ? `<br><em>${esc(n.personal)}</em>` : ''}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>`; })).join('');
-  $('#printArea').innerHTML = `<h1>Territory ${esc(FM.packTitle(p))}</h1><p>${houses().length} houses · printed ${esc(FM.today())}</p><img alt="Territory map" src="${cv.toDataURL('image/png')}"><table><thead><tr><th>No.</th><th>Street</th><th>Name</th><th>Date</th><th>Date</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table>`;
-  const img = $('#printArea img'); if (!img.complete) await new Promise(r => img.onload = r);
-  window.print();
-});
+  const cols = withNotes ? [['No.', 44], ['Street', 150], ['My notes', 196], ['Date', 50], ['Date', 50], ['Date', 50]]
+                         : [['No.', 50], ['Street', 220], ['Date', 90], ['Date', 90], ['Date', 90]];
+  let y = M + 40 + ih + 18;
+  const header = () => {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    let x = M; for (const [t, w] of cols) { doc.rect(x, y, w, 18); doc.text(t, x + 4, y + 12); x += w; }
+    y += 18; doc.setFont('helvetica', 'normal');
+  };
+  header();
+  for (const [st, hs] of byStreet(houses())) for (const h of hs) {
+    const n = noteOf(h);
+    const noteLines = withNotes && n && n.personal ? doc.splitTextToSize(n.personal, cols[2][1] - 8).slice(0, 4) : [];
+    const rh = Math.max(20, 8 + noteLines.length * 11);
+    if (y + rh > 792 - M) { doc.addPage(); y = M; header(); }
+    let x = M;
+    cols.forEach(([t, w], i) => {
+      doc.rect(x, y, w, rh);
+      const v = i === 0 ? h.num : i === 1 ? st : (withNotes && i === 2) ? noteLines : '';
+      if (i === 0) doc.setFont('helvetica', 'bold');
+      if (v) doc.text(v, x + 4, y + 13, { maxWidth: w - 8 });
+      if (i === 0) doc.setFont('helvetica', 'normal');
+      x += w;
+    });
+    y += rh;
+  }
+  const file = new File([doc.output('blob')], `Territory ${p.cat}-${p.num}.pdf`, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast('The printout was saved as a PDF in your Downloads. Open it and print.', 6000);
+}
 
 /* ---------- loading territories ---------- */
 function installPack(p) {

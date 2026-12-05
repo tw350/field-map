@@ -1,8 +1,8 @@
 /* Service worker: keeps the app and the saved map working with no signal. */
-const SHELL = 'fm-shell-v6';
+const SHELL = 'fm-shell-v7';
 const MAPDATA = 'fm-mapdata-v1';
 const FILES = ['./', 'index.html', 'servant.html', 'app.css', 'common.js', 'app.js', 'servant.js',
-  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+  'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/jspdf.umd.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
