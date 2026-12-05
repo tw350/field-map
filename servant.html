@@ -19,14 +19,15 @@
   .step h2 b { display: inline-block; width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #fff; text-align: center; line-height: 28px; font-size: 16px; margin-right: 6px; }
   .step p { margin: 6px 0; font-size: 17px; }
   .step .btn { margin: 6px 6px 0 0; }
+  .step.off { opacity: .45; pointer-events: none; }
   .ok { color: var(--talk); font-weight: 700; }
   .warn { color: var(--dnc); font-weight: 700; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .unplaced button { margin: 4px 4px 0 0; min-height: 42px; font-size: 16px; }
   .unplaced button.on { background: var(--blue); color: #fff; }
   .modebar { position: absolute; left: 10px; right: 60px; top: 10px; z-index: 5; background: #111827; color: #fff; border-radius: 12px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .modebar p { margin: 0; flex: 1 1 180px; font-size: 16px; }
   .modebar .btn { min-height: 42px; font-size: 16px; }
-  .pin.drag { cursor: grab; }
   textarea.link { min-height: 70px; font-size: 13px; }
   @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; grid-template-rows: 48vh auto; position: static; margin-top: calc(var(--safe-t) + 60px); } #smap { height: 48vh; order: -1; } .panel { border: 0; overflow: visible; } }
 </style>
@@ -36,36 +37,45 @@
 <div class="wrap">
   <div class="panel">
     <section class="step">
-      <h2><b>1</b>Addresses from NW Scheduler</h2>
-      <p>In NW Scheduler, export the territory's addresses to CSV, then choose that file here.</p>
-      <button class="btn primary" type="button" id="pickNws">Choose NW Scheduler file</button>
-      <select id="terrPick" class="hidden" style="margin-top:8px" aria-label="Territory"></select>
+      <h2><b>1</b>Which territory?</h2>
+      <select id="terrPick" aria-label="Saved territories"></select>
+      <div id="newTerr" class="hidden">
+        <div class="two" style="margin-top:8px">
+          <label>Category<input type="text" id="tCat" placeholder="MR" autocomplete="off"></label>
+          <label>Number<input type="text" id="tNum" placeholder="86" inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <button class="btn primary" type="button" id="tStart">Start this territory</button>
+      </div>
+      <button class="btn danger hidden" type="button" id="tDelete">Delete this territory</button>
+    </section>
+
+    <section class="step" id="s2">
+      <h2><b>2</b>Draw the boundary</h2>
+      <p id="bInfo">No boundary yet.</p>
+      <button class="btn primary" type="button" id="drawB">Draw boundary</button>
+      <button class="btn" type="button" id="pickKml">Load KML file</button>
+      <button class="btn danger" type="button" id="clearB">Clear</button>
+      <p class="hint">Click each corner of the territory, going around it in order. Zoom in with + for accuracy.</p>
+    </section>
+
+    <section class="step" id="s3">
+      <h2><b>3</b>Fill in the houses</h2>
+      <p id="hInfo">Draw the boundary first.</p>
+      <button class="btn primary big" type="button" id="getHouses">Get houses inside the boundary</button>
+      <label class="row" style="gap:8px;font-size:17px;margin-top:8px"><input type="checkbox" id="withBiz" style="width:24px;height:24px"> Include apartments, businesses and churches</label>
+      <p class="hint">House numbers and locations come from Indiana's county 911 address records. Drag any dot that's on the wrong house.</p>
+      <div class="unplaced" id="unplaced"></div>
+    </section>
+
+    <section class="step" id="s4">
+      <h2><b>4</b>Link to NW Scheduler (recommended)</h2>
+      <p>Choose this territory's address export from NW Scheduler. Then publishers' notes go back onto the right addresses when you import them.</p>
+      <button class="btn" type="button" id="pickNws">Choose NW Scheduler file</button>
       <p id="nwsInfo"></p>
     </section>
 
-    <section class="step">
-      <h2><b>2</b>Map locations</h2>
-      <p id="placeInfo">Load addresses first.</p>
-      <div id="censusBox" class="hidden">
-        <p class="hint">To place many houses at once: make the Census lookup file, upload it at geocoding.geo.census.gov (Address Batch), then choose the results file here.</p>
-        <button class="btn" type="button" id="mkCensus">Make Census lookup file</button>
-        <button class="btn" type="button" id="pickCensus">Choose Census results</button>
-      </div>
-      <div class="unplaced" id="unplaced"></div>
-      <p class="hint">Drag any pin that's on the wrong house. To place a house, tap its number above, then tap the house on the map.</p>
-    </section>
-
-    <section class="step">
-      <h2><b>3</b>Territory boundary</h2>
-      <p id="bInfo">No boundary yet.</p>
-      <button class="btn" type="button" id="drawB">Draw boundary</button>
-      <button class="btn" type="button" id="pickKml">Load KML file</button>
-      <button class="btn danger" type="button" id="clearB">Clear</button>
-    </section>
-
-    <section class="step">
-      <h2><b>4</b>Send to a publisher</h2>
-      <label class="row" style="gap:8px;font-size:17px"><input type="checkbox" id="withNames" checked style="width:24px;height:24px"> Include householder names</label>
+    <section class="step" id="s5">
+      <h2><b>5</b>Send to a publisher</h2>
       <button class="btn primary big" type="button" id="shareLink">Share territory link</button>
       <button class="btn" type="button" id="copyLink">Copy link</button>
       <button class="btn" type="button" id="saveFile">Save as file</button>
@@ -73,19 +83,19 @@
       <textarea class="link hidden" id="linkBox" readonly aria-label="Territory link"></textarea>
     </section>
 
-    <section class="step">
-      <h2><b>5</b>Pins for NW Scheduler (optional)</h2>
-      <p>Make a file that adds these map locations to NW Scheduler, so pins show in NW Publisher too.</p>
-      <button class="btn" type="button" id="mkPins">Make NW Scheduler pin file</button>
+    <section class="step" id="s6">
+      <h2><b>6</b>Update NW Scheduler (optional)</h2>
+      <p>Make a file that puts these map locations into NW Scheduler, so NW Publisher shows the same dots.</p>
+      <label class="row" style="gap:8px;font-size:17px"><input type="checkbox" id="addMissing" style="width:24px;height:24px"> Also add houses NW Scheduler doesn't have yet</label>
+      <button class="btn" type="button" id="mkPins">Make NW Scheduler file</button>
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
-    <p class="hint">Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
+    <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>
 <div class="toast hidden" id="toast" role="status"></div>
 <input type="file" id="fNws" accept=".csv,text/csv" class="hidden">
-<input type="file" id="fCensus" accept=".csv,text/csv" class="hidden">
 <input type="file" id="fKml" accept=".kml,.xml,application/vnd.google-earth.kml+xml" class="hidden">
 <script src="vendor/maplibre-gl.js"></script>
 <script src="common.js"></script>

@@ -5,7 +5,7 @@ const FM = {};
 
 FM.STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
 FM.TILE_CACHE = 'fm-mapdata-v1';
-FM.BLANK_STYLE = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eeeae2' } }] };
+FM.BLANK_STYLE = { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eeeae2' } }] };
 
 /* ---------- storage ---------- */
 FM.load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
@@ -117,12 +117,55 @@ FM.bounds = (pack, extra = []) => {
   return [[w, s], [e, n]];
 };
 FM.boundaryGeoJSON = b => ({ type: 'FeatureCollection', features: b && b.length > 1 ? [{ type: 'Feature', properties: {}, geometry: b.length > 2 ? { type: 'Polygon', coordinates: [[...b, b[0]]] } : { type: 'LineString', coordinates: b } }] : [] });
+/* Gray veil over everything outside the territory, so the territory stands out. */
+FM.maskGeoJSON = b => ({ type: 'FeatureCollection', features: b && b.length > 2 ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[-179, -85], [179, -85], [179, 85], [-179, 85], [-179, -85]], [...b, b[0]].slice().reverse()] } }] : [] });
 FM.addBoundaryLayers = map => {
   if (map.getSource('boundary')) return;
+  map.addSource('mask', { type: 'geojson', data: FM.maskGeoJSON(null) });
   map.addSource('boundary', { type: 'geojson', data: FM.boundaryGeoJSON(null) });
-  map.addLayer({ id: 'boundary-fill', type: 'fill', source: 'boundary', paint: { 'fill-color': '#1d4ed8', 'fill-opacity': 0.07 } });
+  map.addLayer({ id: 'outside-mask', type: 'fill', source: 'mask', paint: { 'fill-color': '#1f2937', 'fill-opacity': 0.28 } });
   map.addLayer({ id: 'boundary-halo', type: 'line', source: 'boundary', paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 } });
   map.addLayer({ id: 'boundary-line', type: 'line', source: 'boundary', paint: { 'line-color': '#1d4ed8', 'line-width': 5 } });
+};
+FM.setBoundary = (map, b) => {
+  try { map.getSource('boundary') && map.getSource('boundary').setData(FM.boundaryGeoJSON(b)); map.getSource('mask') && map.getSource('mask').setData(FM.maskGeoJSON(b)); } catch (e) {}
+};
+
+/* ---------- house dots with numbers ---------- */
+FM.COLORS = { '': '#ffffff', nh: '#f59e0b', talk: '#15803d', rv: '#7e22ce', lit: '#0e7490', dnc: '#b91c1c' };
+FM.labelFont = map => {
+  try {
+    for (const l of map.getStyle().layers) { const f = l.layout && l.layout['text-font']; if (Array.isArray(f) && f.every(x => typeof x === 'string') && /bold/i.test(f[0])) return f; }
+  } catch (e) {}
+  return ['Noto Sans Bold'];
+};
+FM.addHouseLayers = map => {
+  if (map.getSource('houses')) return;
+  map.addSource('houses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  const color = ['match', ['get', 'r'], 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, '#ffffff'];
+  // invisible, finger-sized target around each dot
+  map.addLayer({ id: 'houses-hit', type: 'circle', source: 'houses', paint: { 'circle-radius': 20, 'circle-opacity': 0, 'circle-stroke-width': 0 } });
+  map.addLayer({ id: 'houses-sel', type: 'circle', source: 'houses', filter: ['==', ['get', 'sel'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 11, 17, 16, 19, 20], 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 4 } });
+  map.addLayer({ id: 'houses-dot', type: 'circle', source: 'houses', paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 4, 15, 6, 17, 9, 19, 12], 'circle-color': color,
+    'circle-stroke-color': ['case', ['==', ['get', 'isNew'], 1], '#1d4ed8', '#111827'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 17, 2.5] } });
+  map.addLayer({ id: 'houses-label', type: 'symbol', source: 'houses', minzoom: 14, layout: {
+    'text-field': ['get', 'num'], 'text-font': FM.labelFont(map), 'text-size': ['interpolate', ['linear'], ['zoom'], 14, 12, 16, 15, 18, 19],
+    'text-variable-anchor': ['bottom', 'right', 'left', 'top'], 'text-radial-offset': 0.85, 'text-padding': 1, 'symbol-sort-key': ['get', 'order'] },
+    paint: { 'text-color': ['case', ['==', ['get', 'r'], 'dnc'], '#991b1b', '#111827'], 'text-halo-color': '#ffffff', 'text-halo-width': 2.5 } });
+};
+/* list: [{id,num,lat,lon,r,isNew}] */
+FM.setHouses = (map, list, selId) => {
+  const src = map.getSource && map.getSource('houses'); if (!src) return;
+  src.setData({ type: 'FeatureCollection', features: list.filter(h => h.lat != null).map((h, i) => ({ type: 'Feature', id: i,
+    properties: { id: String(h.id), num: String(h.num), r: h.r || '', isNew: h.isNew ? 1 : 0, sel: String(h.id) === String(selId) ? 1 : 0, order: i }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })) });
+};
+/* The house nearest a tap, allowing for a fingertip's size. */
+FM.houseAt = (map, point) => {
+  const f = map.queryRenderedFeatures([[point.x - 22, point.y - 22], [point.x + 22, point.y + 22]], { layers: ['houses-hit'] });
+  let best = null, bd = Infinity;
+  for (const x of f) { const p = map.project(x.geometry.coordinates), d = (p.x - point.x) ** 2 + (p.y - point.y) ** 2; if (d < bd) { bd = d; best = x.properties.id; } }
+  return best;
 };
 
 /* ---------- offline map download ---------- */
@@ -152,7 +195,7 @@ FM.saveOffline = async (bbox, onProgress) => {
     const stacks = new Set();
     const collect = v => { if (Array.isArray(v) && v.every(x => typeof x === 'string') && v.length) stacks.add(v.join(',')); else if (Array.isArray(v)) v.forEach(collect); else if (v && v.stops) v.stops.forEach(s => collect(s[1])); };
     for (const l of style.layers) if (l.layout && l.layout['text-font']) collect(l.layout['text-font']);
-    if (!stacks.size) stacks.add('Noto Sans Regular');
+    stacks.add('Noto Sans Bold');
     for (const st of stacks) for (const r of ['0-255', '256-511', '8192-8447'])
       urls.add(style.glyphs.replace('{fontstack}', encodeURIComponent(st).replace(/%2C/g, ',')).replace('{range}', r));
   }
@@ -181,7 +224,7 @@ FM.shareOrDownload = async (filename, text, mime, title) => {
 };
 
 /* ---------- NW Scheduler export ---------- */
-FM.NWS_COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Name', 'Notes'];
+FM.NWS_COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
 FM.NWS_STATUS = { 'NotHome': 'Not Home', 'DoNotCall': 'Do Not Call', 'Home': 'At Home', 'NewFromPublisher': 'Available', '': 'Available' };
 FM.cleanStatus = s => FM.NWS_STATUS[s] !== undefined ? FM.NWS_STATUS[s] : s;
 

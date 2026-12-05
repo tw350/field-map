@@ -1,59 +1,120 @@
-/* Field Ministry Map: territory servant tools. */
+/* Field Ministry Map: territory servant tools.
+   Draw a boundary, fill in houses from Indiana's county 911 address points,
+   link them to NW Scheduler addresses, and send the territory to publishers. */
 {
 'use strict';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = FM.esc;
 let toastT;
-const toast = (m, ms = 3500) => { const t = $('#toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); };
+const toast = (m, ms = 3800) => { const t = $('#toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); };
 
-/* state: {current, terr: {key: {meta, rows, coords:{id:[lat,lon]}, boundary:[[lon,lat]]}}} */
+const AP_URL = 'https://gisdata.in.gov/server/rest/services/Hosted/Address_Points_of_Indiana_Current/FeatureServer/0/query';
+
+/* ---------- saved state ----------
+   terr[key] = { meta:{tid,num,cat,catName}, boundary:[[lon,lat]], county:[row], nws:[row], link:{countyId:nwsId}, coords:{id:[lat,lon]} } */
 let S = FM.load('fs.state', { current: null, terr: {} });
+// Earlier version kept NW Scheduler rows in "rows": move them to "nws".
+for (const t of Object.values(S.terr)) if (t.rows) { t.nws = t.rows; delete t.rows; t.oldCoords = t.coords || {}; t.coords = {}; t.county = t.county || []; t.link = {}; }
 const save = () => { if (!FM.save('fs.state', S)) toast('Could not save. Storage is full.'); };
 const T = () => S.terr[S.current] || null;
+const keyOf = (cat, num) => `${String(cat).trim().toUpperCase()}-${String(num).trim()}`;
+
+/* ---------- street matching ---------- */
+const SKIP = new Set('N S E W NE NW SE SW NORTH SOUTH EAST WEST NORTHEAST NORTHWEST SOUTHEAST SOUTHWEST ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD BOULEVARD WAY PL PLACE HWY HIGHWAY TRL PIKE PKWY TER TERRACE STEET'.split(' '));
+const core = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !SKIP.has(w));
+const subset = (a, b) => a.every(w => b.includes(w));
+function relink(t) {
+  t.link = {};
+  const taken = new Set();
+  for (const n of t.nws || []) {
+    const num = String(n.num).trim().toUpperCase(), nc = core(n.st);
+    const cands = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && (subset(nc, core(c.st)) || subset(core(c.st), nc)));
+    const exact = cands.filter(c => core(c.st).join() === nc.join());
+    const pick = exact.length === 1 ? exact[0] : cands.length === 1 ? cands[0] : null;
+    if (pick) { t.link[pick.id] = n.id; taken.add(pick.id); }
+  }
+}
+/* All houses of the territory: county houses (with their NW Scheduler record when linked) plus NW Scheduler addresses the county list lacks. */
+function rows(t = T()) {
+  if (!t) return [];
+  const byId = Object.fromEntries((t.nws || []).map(n => [n.id, n]));
+  const used = new Set(), out = [];
+  for (const c of t.county || []) {
+    const n = byId[t.link[c.id]];
+    if (n) { used.add(n.id); out.push(Object.assign({}, n, { lat: c.lat, lon: c.lon, type: n.type || c.type, nwsId: n.id, county: c.id })); }
+    else out.push(Object.assign({}, c));
+  }
+  for (const n of t.nws || []) if (!used.has(n.id)) { const o = (t.oldCoords || {})[n.id]; out.push(Object.assign({}, n, { nwsId: n.id, lat: o ? o[0] : null, lon: o ? o[1] : null })); }
+  for (const r of out) { const m = t.coords[r.id]; if (m) { r.lat = m[0]; r.lon = m[1]; } }
+  return out;
+}
 
 /* ---------- map ---------- */
 const map = FM.makeMap('smap');
-let markers = {}, mode = null, placing = null;
+let mode = null, placing = null, dragging = null;
 map.on('style.load', () => {
   FM.addBoundaryLayers(map);
+  FM.addHouseLayers(map);
   map.addSource('vertices', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'vertices', type: 'circle', source: 'vertices', paint: { 'circle-radius': 7, 'circle-color': '#fff', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 3 } });
   render(true);
 });
-function render(fit) {
-  const t = T();
-  $('#sTitle').textContent = t ? `· ${t.meta.catName} ${t.meta.num}` : '';
-  $('#nwsInfo').innerHTML = t ? `<span class="ok">${t.rows.length} addresses loaded</span> for territory ${esc(t.meta.catName)} ${esc(t.meta.num)}.` : '';
-  $('#censusBox').classList.toggle('hidden', !t);
-  Object.values(markers).forEach(m => m.remove()); markers = {};
-  if (!t) return;
-  const unplaced = [];
-  for (const r of t.rows) {
-    const c = t.coords[r.id];
-    if (!c) { unplaced.push(r); continue; }
-    const el = document.createElement('div'); el.className = 'pin drag'; el.textContent = r.num; el.title = `${r.num} ${r.st}`;
-    const m = new maplibregl.Marker({ element: el, anchor: 'bottom', draggable: true }).setLngLat([c[1], c[0]]).addTo(map);
-    m.on('dragend', () => { const ll = m.getLngLat(); t.coords[r.id] = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; save(); toast(`${r.num} ${r.st} moved`); });
-    markers[r.id] = m;
-  }
-  const placed = t.rows.length - unplaced.length;
-  $('#placeInfo').innerHTML = `${placed} of ${t.rows.length} houses are on the map.` + (unplaced.length ? ` <span class="warn">${unplaced.length} still need a spot:</span>` : ' <span class="ok">All placed.</span>');
-  $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
-  $$('#unplaced button').forEach(b => b.addEventListener('click', () => startPlace(b.dataset.id)));
-  drawBoundary();
-  if (fit) { const b = FM.bounds({ addresses: t.rows.map(r => ({ lat: t.coords[r.id] ? t.coords[r.id][0] : null, lon: t.coords[r.id] ? t.coords[r.id][1] : null })), boundary: t.boundary }); if (b) map.fitBounds(b, { padding: 60, maxZoom: 17, animate: false }); }
+function fit() {
+  const t = T(); if (!t) return;
+  const b = FM.bounds({ addresses: rows(), boundary: t.boundary }); if (b) map.fitBounds(b, { padding: 60, maxZoom: 17, animate: false });
 }
+function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon })), dragging); }
 function drawBoundary() {
   const t = T(), b = t ? t.boundary || [] : [];
-  try {
-  map.getSource('boundary') && map.getSource('boundary').setData(FM.boundaryGeoJSON(b));
-  map.getSource('vertices') && map.getSource('vertices').setData({ type: 'FeatureCollection', features: mode === 'draw' ? b.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } })) : [] });
-  } catch (e) {}
+  FM.setBoundary(map, b);
+  try { map.getSource('vertices') && map.getSource('vertices').setData({ type: 'FeatureCollection', features: mode === 'draw' ? b.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } })) : [] }); } catch (e) {}
   $('#bInfo').innerHTML = b.length > 2 ? `<span class="ok">Boundary set</span> (${b.length} corners).` : 'No boundary yet.';
 }
+function render(doFit) {
+  const t = T();
+  // territory picker
+  const keys = Object.keys(S.terr).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  $('#terrPick').innerHTML = keys.map(k => `<option value="${esc(k)}"${k === S.current ? ' selected' : ''}>${esc(S.terr[k].meta.catName)} ${esc(S.terr[k].meta.num)}</option>`).join('') + `<option value=""${t ? '' : ' selected'}>New territory…</option>`;
+  $('#newTerr').classList.toggle('hidden', !!t);
+  $('#tDelete').classList.toggle('hidden', !t);
+  $('#sTitle').textContent = t ? `· ${t.meta.catName} ${t.meta.num}` : '';
+  ['#s2', '#s3', '#s4', '#s5', '#s6'].forEach(s => $(s).classList.toggle('off', !t));
+  drawBoundary(); drawHouses();
+  if (!t) { $('#hInfo').textContent = 'Choose or start a territory first.'; $('#unplaced').innerHTML = ''; $('#nwsInfo').textContent = ''; return; }
+  const all = rows(), unplaced = all.filter(r => r.lat == null);
+  const hasB = (t.boundary || []).length > 2;
+  $('#getHouses').disabled = !hasB;
+  $('#hInfo').innerHTML = !hasB ? 'Draw the boundary first.' : !all.length ? 'No houses yet.' :
+    `<span class="ok">${all.length - unplaced.length} houses on the map.</span>` + (unplaced.length ? (t.county && t.county.length ? ` <span class="warn">${unplaced.length} from NW Scheduler weren't found inside the boundary.</span> Click one, then click its spot on the map, or ignore it if it's outside the territory:` : ' Click "Get houses inside the boundary" to place the rest.') : '');
+  $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
+  $$('#unplaced button').forEach(b => b.addEventListener('click', () => startPlace(b.dataset.id)));
+  const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
+  $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
+  if (doFit) fit();
+}
 
-/* ---------- modes (place a house / draw boundary) ---------- */
+/* ---------- step 1: territory ---------- */
+$('#terrPick').addEventListener('change', e => { S.current = e.target.value || null; save(); setMode(null); render(true); });
+$('#tStart').addEventListener('click', () => {
+  const cat = $('#tCat').value.trim().toUpperCase(), num = $('#tNum').value.trim();
+  if (!cat || !num) return toast('Enter the category and number, like MR and 86.');
+  const k = keyOf(cat, num);
+  if (!S.terr[k]) S.terr[k] = { meta: { tid: '', num, cat, catName: cat }, boundary: [], county: [], nws: [], link: {}, coords: {} };
+  S.current = k; save(); render(true);
+  toast(`Territory ${cat} ${num} started. Now draw its boundary.`);
+});
+$('#tDelete').addEventListener('click', () => {
+  const t = T(); if (!t) return;
+  const d = document.createElement('div'); d.className = 'banner'; d.style.zIndex = 70; d.style.top = '30%';
+  d.innerHTML = `<p>Delete ${esc(t.meta.catName)} ${esc(t.meta.num)} from this computer? Its boundary and pins will be removed.</p><button class="btn danger" type="button">Delete</button><button class="btn" type="button">Cancel</button>`;
+  const [ok, no] = d.querySelectorAll('button');
+  ok.onclick = () => { delete S.terr[S.current]; S.current = null; save(); d.remove(); render(); };
+  no.onclick = () => d.remove();
+  document.body.appendChild(d);
+});
+
+/* ---------- modes ---------- */
 function setMode(m, text, buttons) {
   mode = m;
   $('#modebar').classList.toggle('hidden', !m);
@@ -64,90 +125,55 @@ function setMode(m, text, buttons) {
   drawBoundary();
 }
 function startPlace(id) {
-  const r = T().rows.find(x => x.id === id); placing = id;
-  setMode('place', `Tap ${r.num} ${r.st} on the map.`, [['Cancel', () => { placing = null; setMode(null); render(); }]]);
+  const r = rows().find(x => x.id === id); if (!r) return; placing = id;
+  setMode('place', `Click ${r.num} ${r.st} on the map.`, [['Cancel', () => { placing = null; setMode(null); render(); }]]);
   render();
 }
 $('#drawB').addEventListener('click', () => {
-  if (!T()) return toast('Load addresses first.');
-  T().boundary = T().boundary || [];
-  setMode('draw', 'Tap each corner of the territory, going around it in order.', [
-    ['Finish', () => { save(); setMode(null); }],
-    ['Undo corner', () => { T().boundary.pop(); save(); drawBoundary(); }]
+  const t = T(); if (!t) return;
+  if ((t.boundary || []).length > 2) t.boundary = [];
+  setMode('draw', 'Click each corner of the territory, going around it in order.', [
+    ['Finish', () => { save(); setMode(null); render(); if (t.boundary.length > 2) toast('Boundary saved. Now click "Get houses inside the boundary".'); }],
+    ['Undo corner', () => { t.boundary.pop(); save(); drawBoundary(); }]
   ]);
 });
-$('#clearB').addEventListener('click', () => { if (!T()) return; T().boundary = []; save(); drawBoundary(); });
+$('#clearB').addEventListener('click', () => { const t = T(); if (!t) return; t.boundary = []; save(); render(); });
 map.on('click', e => {
   const t = T(); if (!t) return;
   if (mode === 'draw') { t.boundary.push([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); save(); drawBoundary(); }
   else if (mode === 'place' && placing) {
     t.coords[placing] = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)]; save();
     placing = null; setMode(null); render();
-    const next = t.rows.find(r => !t.coords[r.id]); if (next) startPlace(next.id);
   }
 });
 
-/* ---------- step 1: NW Scheduler CSV ---------- */
-$('#pickNws').addEventListener('click', () => $('#fNws').click());
-let pendingRows = null;
-$('#fNws').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const rows = FM.csvObjects(await f.text());
-  if (!rows.length || !('TerritoryAddressID' in rows[0]) || !('Street' in rows[0])) return toast('That does not look like a NW Scheduler territory address export.', 5000);
-  const groups = {};
-  for (const r of rows) { if (!r.TerritoryAddressID) continue; const k = `${r.CategoryCode}-${r.TerritoryNumber}`; (groups[k] = groups[k] || []).push(r); }
-  const keys = Object.keys(groups);
-  if (keys.length === 1) return loadGroup(keys[0], groups[keys[0]]);
-  pendingRows = groups;
-  $('#terrPick').innerHTML = '<option value="">Choose a territory…</option>' + keys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(k => `<option value="${esc(k)}">${esc(groups[k][0].Category || groups[k][0].CategoryCode)} ${esc(groups[k][0].TerritoryNumber)} (${groups[k].length} addresses)</option>`).join('');
-  $('#terrPick').classList.remove('hidden');
-});
-$('#terrPick').addEventListener('change', e => { if (e.target.value) { loadGroup(e.target.value, pendingRows[e.target.value]); $('#terrPick').classList.add('hidden'); } });
-function loadGroup(key, rows) {
-  const old = S.terr[key];
-  const r0 = rows[0];
-  const t = {
-    meta: { tid: r0.TerritoryID, num: r0.TerritoryNumber, cat: r0.CategoryCode, catName: r0.Category || r0.CategoryCode },
-    rows: rows.map(r => ({ id: r.TerritoryAddressID, num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, name: r.Name, type: r.Type || 'House', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' })),
-    coords: old ? old.coords : {}, boundary: old ? old.boundary : []
+/* drag a dot to move it */
+function startDrag(e) {
+  if (mode || !T()) return;
+  if (e.points && e.points.length !== 1) return;
+  const id = FM.houseAt(map, e.point); if (!id) return;
+  e.preventDefault(); dragging = id; drawHouses();
+  map.getCanvas().style.cursor = 'grabbing';
+  const move = ev => { T().coords[dragging] = [+ev.lngLat.lat.toFixed(6), +ev.lngLat.lng.toFixed(6)]; drawHouses(); };
+  const up = () => {
+    map.off('mousemove', move); map.off('touchmove', move);
+    const r = rows().find(x => x.id === dragging); dragging = null; save(); drawHouses();
+    map.getCanvas().style.cursor = ''; if (r) toast(`${r.num} ${r.st} moved`);
   };
-  for (const r of rows) { const la = parseFloat(r.Latitude), lo = parseFloat(r.Longitude); if (la && lo) t.coords[r.TerritoryAddressID] = [la, lo]; }
-  S.terr[key] = t; S.current = key; save(); render(true);
-  toast(`Loaded ${t.rows.length} addresses${old ? '. Your saved pins and boundary were kept.' : '.'}`);
+  map.on('mousemove', move); map.on('touchmove', move);
+  map.once(e.type === 'touchstart' ? 'touchend' : 'mouseup', up);
 }
+map.on('mousedown', 'houses-hit', startDrag);
+map.on('touchstart', 'houses-hit', startDrag);
+map.on('mouseenter', 'houses-hit', () => { if (!mode) map.getCanvas().style.cursor = 'grab'; });
+map.on('mouseleave', 'houses-hit', () => { if (!mode && !dragging) map.getCanvas().style.cursor = ''; });
 
-/* ---------- step 2: Census ---------- */
-$('#mkCensus').addEventListener('click', () => {
-  const t = T(); if (!t) return;
-  const cell = v => /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-  const csv = t.rows.filter(r => !t.coords[r.id]).map(r => [r.id, `${r.num} ${r.st}`, r.city, r.state, r.zip].map(v => cell(String(v || ''))).join(',')).join('\r\n') + '\r\n';
-  FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} Census lookup.csv`, csv, 'text/csv', 'Census lookup');
-});
-$('#pickCensus').addEventListener('click', () => $('#fCensus').click());
-$('#fCensus').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
-  const byId = Object.fromEntries(t.rows.map(r => [r.id, r])); let n = 0, miss = 0, odd = 0;
-  const SKIP = new Set('N S E W NE NW SE SW ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD WAY PL PLACE HWY'.split(' '));
-  const core = s => s.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !SKIP.has(w) && !/^\d+$/.test(w));
-  for (const row of FM.parseCSV(await f.text())) {
-    const r = byId[row[0]]; if (!r) continue;
-    if (row[2] !== 'Match' || !row[5]) { miss++; continue; }
-    // A "Non_Exact" match on a different street (e.g. College Ave matched to College Hill St) is left for you to place by hand.
-    const mine = new Set(core(r.st)), theirs = core((row[4] || '').split(',')[0]);
-    if (row[3] === 'Non_Exact' && theirs.some(w => !mine.has(w))) { odd++; continue; }
-    const [lo, la] = row[5].split(',').map(Number);
-    if (!t.coords[row[0]]) { t.coords[row[0]] = [+la.toFixed(6), +lo.toFixed(6)]; n++; }
-  }
-  save(); render(true);
-  toast(`${n} houses placed from the Census file.${miss + odd ? ` ${miss + odd} need placing by hand${odd ? ` (${odd} were matched to a different street)` : ''}.` : ''}`, 6000);
-});
-
-/* ---------- step 3: KML ---------- */
-$('#pickKml').addEventListener('click', () => { if (!T()) return toast('Load addresses first.'); $('#fKml').click(); });
+/* ---------- KML boundary ---------- */
+$('#pickKml').addEventListener('click', () => $('#fKml').click());
 $('#fKml').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
   const doc = new DOMParser().parseFromString(await f.text(), 'application/xml');
-  const t = T(), want = String(t.meta.num);
+  const want = String(t.meta.num);
   const pms = [...doc.getElementsByTagName('Placemark')].filter(p => p.getElementsByTagName('coordinates').length);
   const pm = pms.find(p => { const n = p.getElementsByTagName('name')[0]; return n && (n.textContent.match(/\d+/) || [])[0] === want; }) || (pms.length === 1 ? pms[0] : null);
   if (!pm) return toast(`No boundary for territory ${want} found in that file.`, 5000);
@@ -157,16 +183,78 @@ $('#fKml').addEventListener('change', async e => {
   toast('Boundary loaded.');
 });
 
-/* ---------- step 4: share ---------- */
+/* ---------- step 3: county 911 address points ---------- */
+const title = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+function countyRow(a, g) {
+  const code = String(a.dlgf_prop_class_code || '');
+  const type = /^40[0-3]/.test(code) ? 'Apartment' : /^[34]/.test(code) ? 'Business' : /^6/.test(code) ? 'Other' : 'House';
+  const base = String(a.add_number != null ? a.add_number : a.geohousenum || '').trim() + (a.addnum_suf ? String(a.addnum_suf).trim() : '');
+  const unit = a.geounit ? String(a.geounit).trim() : '';
+  const st = [a.geopredir, title(a.st_name || a.geostreetname), a.st_postyp || title(a.geostreettype)].filter(Boolean).join(' ').trim();
+  return { id: 'c' + a.objectid, base: base.toUpperCase(), num: base + (unit ? ' #' + unit : ''), st, city: title(a.post_comm || a.geocity || ''), zip: a.geozip || a.esri_zip || '', state: 'IN', type, status: 'Available', notes: '', lat: +g.y.toFixed(6), lon: +g.x.toFixed(6) };
+}
+$('#getHouses').addEventListener('click', async () => {
+  const t = T(); if (!t || (t.boundary || []).length < 3) return;
+  const btn = $('#getHouses'); btn.disabled = true; btn.textContent = 'Getting houses…';
+  try {
+    const ring = [...t.boundary, t.boundary[0]];
+    const geometry = JSON.stringify({ rings: [ring], spatialReference: { wkid: 4326 } });
+    const fields = 'objectid,add_number,addnum_suf,geohousenum,geounit,geopredir,st_name,geostreetname,st_postyp,geostreettype,post_comm,geocity,geozip,esri_zip,dlgf_prop_class_code';
+    let offset = 0, got = [];
+    for (;;) {
+      const body = new URLSearchParams({ where: '1=1', geometry, geometryType: 'esriGeometryPolygon', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: fields, outSR: '4326', returnGeometry: 'true', f: 'json', resultOffset: String(offset), resultRecordCount: '1000' });
+      const r = await fetch(AP_URL, { method: 'POST', body });
+      const j = await r.json();
+      if (j.error) throw new Error(j.error.message || 'error');
+      got = got.concat(j.features || []);
+      if (!j.exceededTransferLimit || !(j.features || []).length) break;
+      offset += j.features.length;
+    }
+    const withBiz = $('#withBiz').checked, seen = new Set(), list = [];
+    for (const f of got) {
+      const row = countyRow(f.attributes, f.geometry);
+      if (!row.base || !row.st) continue;
+      if (!withBiz && row.type !== 'House') continue;
+      const k = (row.num + ' ' + row.st).toUpperCase(); if (seen.has(k)) continue; seen.add(k);
+      list.push(row);
+    }
+    t.county = list; relink(t); save(); render(true);
+    toast(`${list.length} houses found inside the boundary.`, 5000);
+  } catch (err) {
+    toast('Could not reach the county address records. Check your internet connection and try again.', 6000);
+  }
+  btn.disabled = false; btn.textContent = 'Get houses inside the boundary';
+});
+
+/* ---------- step 4: NW Scheduler ---------- */
+$('#pickNws').addEventListener('click', () => $('#fNws').click());
+$('#fNws').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
+  const all = FM.csvObjects(await f.text());
+  if (!all.length || !('TerritoryAddressID' in all[0]) || !('Street' in all[0])) return toast('That does not look like a NW Scheduler territory address export.', 5000);
+  let mine = all.filter(r => r.TerritoryAddressID && keyOf(r.CategoryCode, r.TerritoryNumber) === S.current);
+  if (!mine.length) {
+    const keys = [...new Set(all.map(r => keyOf(r.CategoryCode, r.TerritoryNumber)))];
+    if (keys.length === 1 && confirm) mine = all.filter(r => r.TerritoryAddressID);
+    if (!mine.length) return toast(`That file has no addresses for ${t.meta.catName} ${t.meta.num}.`, 5000);
+    toast(`Note: that file is for ${keys[0]}, not ${S.current}. Using it anyway.`, 6000);
+  }
+  const r0 = mine[0];
+  Object.assign(t.meta, { tid: r0.TerritoryID || t.meta.tid, catName: r0.Category || t.meta.catName });
+  t.nws = mine.map(r => ({ id: r.TerritoryAddressID, num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, type: r.Type || 'House', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' }));
+  relink(t); save(); render(true);
+});
+
+/* ---------- step 5: share ---------- */
 function buildPack() {
-  const t = T(); const names = $('#withNames').checked;
+  const t = T();
   return Object.assign({ v: 1 }, t.meta, {
     boundary: t.boundary && t.boundary.length > 2 ? t.boundary : null,
-    addresses: t.rows.map(r => Object.assign({}, r, { name: names ? r.name : '', lat: t.coords[r.id] ? t.coords[r.id][0] : null, lon: t.coords[r.id] ? t.coords[r.id][1] : null }))
+    addresses: rows().map(r => ({ id: r.id, num: r.num, st: r.st, city: r.city, zip: r.zip, state: r.state, name: '', type: r.type, status: r.status, notes: r.notes, lat: r.lat, lon: r.lon }))
   });
 }
 async function link() {
-  if (!T()) { toast('Load addresses first.'); return null; }
+  const t = T(); if (!t || !rows().length) { toast('Fill in the houses first.'); return null; }
   const code = await FM.encodePack(buildPack());
   const url = new URL('index.html', location.href).href + '#t=' + code;
   $('#linkBox').value = url; $('#linkBox').classList.remove('hidden');
@@ -175,20 +263,24 @@ async function link() {
 $('#shareLink').addEventListener('click', async () => {
   const url = await link(); if (!url) return; const t = T();
   if (navigator.share) { try { await navigator.share({ title: `Territory ${t.meta.catName} ${t.meta.num}`, text: `Your territory ${t.meta.catName} ${t.meta.num}. Tap to open it in Field Map:`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it into a text or email.'); } catch (e) { toast('Copy the link from the box below.'); }
+  try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it into a text or email to the publisher.'); } catch (e) { toast('Copy the link from the box below.'); }
 });
-$('#copyLink').addEventListener('click', async () => { const url = await link(); if (!url) return; try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch (e) { $('#linkBox').select(); toast('Select the link in the box and copy it.'); } });
-$('#saveFile').addEventListener('click', () => { if (!T()) return; const p = buildPack(); FM.shareOrDownload(`Territory ${p.cat}-${p.num}.json`, JSON.stringify(FM.packCompact(p)), 'application/json', 'Territory file'); });
+$('#copyLink').addEventListener('click', async () => { const url = await link(); if (!url) return; try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it into a text or email.'); } catch (e) { $('#linkBox').select(); toast('Select the link in the box and copy it.'); } });
+$('#saveFile').addEventListener('click', () => { if (!T() || !rows().length) return; const p = buildPack(); FM.shareOrDownload(`Territory ${p.cat}-${p.num}.json`, JSON.stringify(FM.packCompact(p)), 'application/json', 'Territory file'); });
 
-/* ---------- step 5: pins for NW Scheduler ---------- */
+/* ---------- step 6: NW Scheduler file ---------- */
 $('#mkPins').addEventListener('click', () => {
   const t = T(); if (!t) return;
-  const rows = t.rows.filter(r => t.coords[r.id]).map(r => ({
-    TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName, TerritoryAddressID: r.id,
-    Type: r.type, Status: r.status || 'Available', Latitude: t.coords[r.id][0], Longitude: t.coords[r.id][1], Number: r.num, Street: r.st,
-    Suburb: r.city, PostalCode: r.zip, State: r.state, Name: r.name, Notes: r.notes
+  const addMissing = $('#addMissing').checked;
+  const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
+  const out = rows().filter(r => r.lat != null && (r.nwsId || addMissing)).map(r => ({
+    TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,
+    TerritoryAddressID: r.nwsId || '', Type: r.type || 'House', Status: r.status || 'Available', Latitude: r.lat, Longitude: r.lon,
+    Number: r.num, Street: r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || ''
   }));
-  FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} pins for NW Scheduler.csv`, FM.toCSV(FM.NWS_COLS, rows), 'text/csv', 'Pins for NW Scheduler');
+  if (!out.length) return toast((t.nws || []).length ? 'Nothing to send yet.' : 'Link to NW Scheduler in step 4 first, or tick "Also add houses".', 5000);
+  FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} for NW Scheduler.csv`, FM.toCSV(COLS, out), 'text/csv', 'For NW Scheduler');
+  toast(`${out.length} addresses in the file. Import it into NW Scheduler.`);
 });
 
 FM.registerSW(); FM.askPersist();

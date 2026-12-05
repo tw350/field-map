@@ -62,33 +62,27 @@ function showTab(name) {
 $$('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
 /* ---------- map ---------- */
-let map = null, markers = {}, meMarker = null, watchId = null, selected = null;
+let map = null, meMarker = null, watchId = null, selected = null, adding = false;
 function initMap() {
   if (map) return;
-  map = FM.makeMap('map');
-  map.on('style.load', () => { FM.addBoundaryLayers(map); drawTerritory(true); });
+  map = FM.makeMap('map'); window.__map = map;
+  map.on('style.load', () => { FM.addBoundaryLayers(map); FM.addHouseLayers(map); drawTerritory(true); });
   map.once('idle', () => { map.resize(); fitTerritory(false); });
-  const zoomClass = () => { const z = map.getZoom(); const el = map.getContainer(); el.classList.toggle('far', z < 15.6); el.classList.toggle('mid', z >= 15.6 && z < 16.6); };
-  map.on('zoom', zoomClass); zoomClass();
+  map.on('click', e => {
+    if (adding) return;
+    const id = FM.houseAt(map, e.point);
+    if (id) { const h = houses().find(x => String(x.id) === id); if (h) openHouse(h); }
+  });
 }
 function drawTerritory(fit) {
   if (!map || !pack()) return;
-  try { const src = map.getSource('boundary'); if (src) src.setData(FM.boundaryGeoJSON(pack().boundary)); } catch (e) {}
-  Object.values(markers).forEach(m => m.remove()); markers = {};
-  for (const h of houses()) {
-    if (h.lat == null) continue;
-    const el = document.createElement('button');
-    el.type = 'button'; el.className = 'pin'; el.textContent = h.num;
-    el.setAttribute('aria-label', `${h.num} ${h.st}`);
-    el.addEventListener('click', e => { e.stopPropagation(); openHouse(h); });
-    markers[h.id] = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([h.lon, h.lat]).addTo(map);
-    paintPin(h);
-  }
+  FM.setBoundary(map, pack().boundary);
+  paintPin();
   if (fit) fitTerritory(false);
 }
-function paintPin(h) {
-  const m = markers[h.id]; if (!m) return;
-  const el = m.getElement(); el.className = 'pin ' + lastResult(h) + (h.isNew ? ' newhouse' : '') + (selected && selected.id === h.id ? ' sel' : '');
+function paintPin() {
+  if (!map) return;
+  FM.setHouses(map, houses().map(h => ({ id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r: lastResult(h) })), selected && selected.id);
 }
 function fitTerritory(animate = true) {
   const b = FM.bounds(pack()); if (!b || !map) return;
@@ -114,7 +108,7 @@ function openHouse(h) {
   const prev = selected; selected = h;
   if (prev) paintPin(prev); paintPin(h);
   $('#hTitle').textContent = `${h.num} ${h.st}`;
-  $('#hWho').textContent = [h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
+  $('#hWho').textContent = [h.type && h.type !== 'House' ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
   const n = noteOf(h) || { personal: '', shared: '', visits: [] };
   $('#hPersonal').value = n.personal || '';
   $('#hShared').value = n.shared || '';
@@ -160,8 +154,8 @@ $('#shade').addEventListener('click', () => { closeHouse(); $('#addSheet').class
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveText(); });
 
 /* ---------- add a house ---------- */
-$('#btnAdd').addEventListener('click', () => { ['#crosshair', '#addBanner'].forEach(s => $(s).classList.remove('hidden')); $('#mapBtns').classList.add('hidden'); });
-const endAdd = () => { ['#crosshair', '#addBanner'].forEach(s => $(s).classList.add('hidden')); $('#mapBtns').classList.remove('hidden'); };
+$('#btnAdd').addEventListener('click', () => { adding = true; ['#crosshair', '#addBanner'].forEach(s => $(s).classList.remove('hidden')); $('#mapBtns').classList.add('hidden'); });
+const endAdd = () => { adding = false; ['#crosshair', '#addBanner'].forEach(s => $(s).classList.add('hidden')); $('#mapBtns').classList.remove('hidden'); };
 $('#addCancel').addEventListener('click', endAdd);
 let addAt = null;
 const closeAdd = () => { $('#addSheet').classList.add('hidden'); $('#shade').classList.add('hidden'); };
@@ -227,10 +221,10 @@ function changes() {
     const add = n && n.shared ? `${n.sharedDate || FM.today()}${who ? ' ' + who : ''}: ${n.shared}` : '';
     out.push({ h, n, status, row: {
       TerritoryID: p.tid, TerritoryNumber: p.num, CategoryCode: p.cat, Category: p.catName || p.cat,
-      TerritoryAddressID: h.isNew ? '' : h.id, Type: h.type || 'House', Status: status || 'Available',
+      TerritoryAddressID: h.isNew || String(h.id).startsWith('c') ? '' : h.id, Type: h.type || 'House', Status: status || 'Available',
       Latitude: h.lat == null ? '' : h.lat, Longitude: h.lon == null ? '' : h.lon,
       Number: h.num, Street: h.st, Suburb: h.city || (p.addresses[0] || {}).city || '', PostalCode: h.zip || (p.addresses[0] || {}).zip || '',
-      State: h.state || (p.addresses[0] || {}).state || '', Name: h.name || '', Notes: [h.notes, add].filter(Boolean).join(' | ')
+      State: h.state || (p.addresses[0] || {}).state || '', Notes: [h.notes, add].filter(Boolean).join(' | ')
     } });
   }
   return out;
@@ -297,21 +291,25 @@ $('#btnSaveMap').addEventListener('click', () => saveMapNow(false));
 /* ---------- print ---------- */
 $('#btnPrint').addEventListener('click', async () => {
   const p = pack(); if (!p) return;
-  showTab('map'); fitTerritory(false);
+  showTab('map');
+  const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label'];
+  HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
+  fitTerritory(false);
   toast('Getting the map ready to print…');
-  await new Promise(r => { map.once('idle', r); setTimeout(r, 4000); });
+  await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 4000); });
   const src = map.getCanvas(), dpr = src.width / src.clientWidth;
   const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
   const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
   g.font = `800 ${13 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const h of houses()) {
     if (h.lat == null) continue;
-    const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = (pt.y - 13) * dpr;
-    const w = g.measureText(h.num).width + 10 * dpr, ht = 20 * dpr;
+    const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr;
     g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 2 * dpr;
-    g.beginPath(); g.roundRect ? g.roundRect(x - w / 2, y - ht / 2, w, ht, ht / 2) : g.rect(x - w / 2, y - ht / 2, w, ht); g.fill(); g.stroke();
-    g.fillStyle = '#000'; g.fillText(h.num, x, y + dpr);
+    g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.lineWidth = 4 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
+    g.strokeText(h.num, x, y - 11 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 11 * dpr);
   }
+  HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
   const withNotes = $('#printNotes').checked;
   const rows = byStreet(houses()).flatMap(([st, hs]) => hs.map(h => { const n = noteOf(h); return `<tr><td><strong>${esc(h.num)}</strong></td><td>${esc(st)}</td><td>${esc(h.name || '')}${withNotes && n && n.personal ? `<br><em>${esc(n.personal)}</em>` : ''}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>`; })).join('');
   $('#printArea').innerHTML = `<h1>Territory ${esc(FM.packTitle(p))}</h1><p>${houses().length} houses · printed ${esc(FM.today())}</p><img alt="Territory map" src="${cv.toDataURL('image/png')}"><table><thead><tr><th>No.</th><th>Street</th><th>Name</th><th>Date</th><th>Date</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table>`;
