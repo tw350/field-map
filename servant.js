@@ -31,10 +31,22 @@ function relink(t) {
     const num = String(n.num).trim().toUpperCase(), nc = core(n.st);
     const cands = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && (subset(nc, core(c.st)) || subset(core(c.st), nc)));
     const exact = cands.filter(c => core(c.st).join() === nc.join());
-    const pick = exact.length === 1 ? exact[0] : cands.length === 1 ? cands[0] : null;
+    const plain = l => l.filter(c => String(c.num).toUpperCase() === c.base); // prefer the main address over "#A" units
+    const pick = exact.length === 1 ? exact[0] : plain(exact).length === 1 ? plain(exact)[0] : cands.length === 1 ? cands[0] : plain(cands).length === 1 ? plain(cands)[0] : null;
     if (pick) { t.link[pick.id] = n.id; taken.add(pick.id); }
   }
+  // Second pass: street names that don't line up (e.g. "College Avenue" vs "College Hill Street").
+  // Link to a county house with the same number close to where the address was placed before.
+  const linkedN = new Set(Object.values(t.link));
+  for (const n of t.nws || []) {
+    if (linkedN.has(n.id)) continue;
+    const o = (t.oldCoords || {})[n.id] || t.coords[n.id]; if (!o) continue;
+    const num = String(n.num).trim().toUpperCase();
+    const near = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && dist(o, [c.lat, c.lon]) < 150);
+    if (near.length) { near.sort((a, b) => dist(o, [a.lat, a.lon]) - dist(o, [b.lat, b.lon])); t.link[near[0].id] = n.id; taken.add(near[0].id); linkedN.add(n.id); }
+  }
 }
+const dist = (a, b) => { const k = 111320, dx = (a[1] - b[1]) * k * Math.cos(a[0] * Math.PI / 180), dy = (a[0] - b[0]) * k; return Math.sqrt(dx * dx + dy * dy); };
 /* All houses of the territory: county houses (with their NW Scheduler record when linked) plus NW Scheduler addresses the county list lacks. */
 function rows(t = T()) {
   if (!t) return [];
@@ -47,7 +59,8 @@ function rows(t = T()) {
   }
   for (const n of t.nws || []) if (!used.has(n.id)) { const o = (t.oldCoords || {})[n.id]; out.push(Object.assign({}, n, { nwsId: n.id, lat: o ? o[0] : null, lon: o ? o[1] : null })); }
   for (const r of out) { const m = t.coords[r.id]; if (m) { r.lat = m[0]; r.lon = m[1]; } }
-  return out;
+  const gone = new Set(t.removed || []);
+  return out.filter(r => !gone.has(r.id) && !(r.county && gone.has(r.county)));
 }
 
 /* ---------- map ---------- */
@@ -87,12 +100,16 @@ function render(doFit) {
   $('#getHouses').disabled = !hasB;
   $('#hInfo').innerHTML = !hasB ? 'Draw the boundary first.' : !all.length ? 'No houses yet.' :
     `<span class="ok">${all.length - unplaced.length} houses on the map.</span>` + (unplaced.length ? (t.county && t.county.length ? ` <span class="warn">${unplaced.length} from NW Scheduler weren't found inside the boundary.</span> Click one, then click its spot on the map, or ignore it if it's outside the territory:` : ' Click "Get houses inside the boundary" to place the rest.') : '');
+  const nRemoved = (t.removed || []).length;
+  $('#restore').classList.toggle('hidden', !nRemoved);
   $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
   $$('#unplaced button').forEach(b => b.addEventListener('click', () => startPlace(b.dataset.id)));
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
   $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
   if (doFit) fit();
 }
+
+$('#restore').addEventListener('click', () => { const t = T(); if (!t) return; t.removed = []; save(); render(); toast('Removed houses are back.'); });
 
 /* ---------- step 1: territory ---------- */
 $('#terrPick').addEventListener('change', e => { S.current = e.target.value || null; save(); setMode(null); render(true); });
@@ -154,14 +171,28 @@ function startDrag(e) {
   const id = FM.houseAt(map, e.point); if (!id) return;
   e.preventDefault(); dragging = id; drawHouses();
   map.getCanvas().style.cursor = 'grabbing';
-  const move = ev => { T().coords[dragging] = [+ev.lngLat.lat.toFixed(6), +ev.lngLat.lng.toFixed(6)]; drawHouses(); };
+  let moved = false; const start = e.point;
+  const move = ev => { if (!moved && Math.hypot(ev.point.x - start.x, ev.point.y - start.y) < 6) return; moved = true; T().coords[dragging] = [+ev.lngLat.lat.toFixed(6), +ev.lngLat.lng.toFixed(6)]; drawHouses(); };
   const up = () => {
     map.off('mousemove', move); map.off('touchmove', move);
     const r = rows().find(x => x.id === dragging); dragging = null; save(); drawHouses();
-    map.getCanvas().style.cursor = ''; if (r) toast(`${r.num} ${r.st} moved`);
+    map.getCanvas().style.cursor = '';
+    if (r && moved) toast(`${r.num} ${r.st} moved`);
+    else if (r) houseMenu(r);
   };
   map.on('mousemove', move); map.on('touchmove', move);
   map.once(e.type === 'touchstart' ? 'touchend' : 'mouseup', up);
+}
+let popup = null;
+function houseMenu(r) {
+  popup && popup.remove();
+  const el = document.createElement('div'); el.style.cssText = 'font-size:16px;min-width:200px';
+  el.innerHTML = `<strong style="font-size:18px">${esc(r.num)} ${esc(r.st)}</strong><br><span class="hint">${r.nwsId ? 'Linked to NW Scheduler' : 'From county records only'}${r.type && r.type !== 'House' ? ' · ' + esc(r.type) : ''}</span><br><button class="btn danger" type="button" style="margin-top:8px;min-height:44px">Remove this house</button>`;
+  el.querySelector('button').onclick = () => {
+    const t = T(); t.removed = t.removed || []; t.removed.push(r.id); if (r.county) t.removed.push(r.county);
+    save(); popup.remove(); render(); toast(`${r.num} ${r.st} removed. You can bring it back in step 3.`);
+  };
+  popup = new maplibregl.Popup({ closeButton: true, maxWidth: '300px', offset: 14 }).setLngLat([r.lon, r.lat]).setDOMContent(el).addTo(map);
 }
 map.on('mousedown', 'houses-hit', startDrag);
 map.on('touchstart', 'houses-hit', startDrag);
@@ -283,6 +314,8 @@ $('#mkPins').addEventListener('click', () => {
   toast(`${out.length} addresses in the file. Import it into NW Scheduler.`);
 });
 
+for (const t of Object.values(S.terr)) if ((t.county || []).length && (t.nws || []).length) relink(t);
+save();
 FM.registerSW(); FM.askPersist();
 render(true);
 }
