@@ -151,6 +151,7 @@ function closeHouse() {
   $('#sheet').classList.add('hidden'); $('#shade').classList.add('hidden');
   if (tab === 'list') renderList();
   if (tab === 'notes') renderNotes();
+  clearTimeout(window._as); window._as = setTimeout(() => cloudSync(), 2000);
 }
 function saveText() {
   const h = selected; if (!h) return;
@@ -258,8 +259,16 @@ function changes() {
   }
   return out;
 }
+/* ---------- what's already been sent (so automatic sending only sends new or changed houses) ---------- */
+let sentSig = FM.load('fm.sentSig', {});
+const rowKey = r => r.TerritoryAddressID || (r.Number + '|' + r.Street).toUpperCase();
+const sig = r => JSON.stringify([r.Status, r.Notes, r.Latitude, r.Longitude, r.Number, r.Street]);
+function withTerritory(k, fn) { const prev = current; current = k; try { return fn(); } finally { current = prev; } }
+const pendingFor = k => withTerritory(k, () => changes().filter(x => sentSig[k + ':' + rowKey(x.row)] !== sig(x.row)));
+
 function renderSend() {
   const c = changes();
+  if (cloudLinked()) return renderSendCloud(c);
   $('#sendSummary').textContent = c.length ? `${c.length} ${c.length === 1 ? 'house has' : 'houses have'} something to send.` : 'Nothing to send yet.';
   $('#btnSend').disabled = !c.length;
   const linked = cloudLinked();
@@ -269,7 +278,17 @@ function renderSend() {
   $('#sendHint').textContent = linked ? `You need signal to send. It goes straight to your territory servant.${last ? ' Last sent ' + last + '.' : ''}` : 'You need signal to send. Choose Messages or Mail and send it to your territory servant.';
   $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
 }
-$('#btnSend').addEventListener('click', () => cloudLinked() ? sendCloud() : sendFile());
+function renderSendCloud(c) {
+  const waiting = pendingFor(current), last = (FM.load('fm.lastSent', {}))[current];
+  $('#sendSummary').innerHTML = !c.length ? 'Nothing to send yet.'
+    : !waiting.length ? `<span class="tag talk">All sent</span> Your territory servant has everything.${last ? ' Last sent ' + esc(last) + '.' : ''}`
+    : `<strong>${waiting.length}</strong> ${waiting.length === 1 ? 'house is' : 'houses are'} waiting to send.`;
+  $('#btnSend').textContent = 'Send now'; $('#btnSend').disabled = !waiting.length;
+  $('#btnSendFile').classList.toggle('hidden', !c.length);
+  $('#sendHint').textContent = 'Your notes send by themselves whenever Field Map is open with signal. You don\'t need to do anything.';
+  $('#sendList').innerHTML = waiting.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
+}
+$('#btnSend').addEventListener('click', () => cloudLinked() ? sendCloud(current, false) : sendFile());
 $('#btnSendFile').addEventListener('click', () => sendFile());
 async function sendFile() {
   const c = changes(); if (!c.length) return;
@@ -532,6 +551,7 @@ async function cloudSync() {
     const was = device.paired;
     device.paired = !!st.paired; device.publisher = st.publisher || ''; device.servantPub = st.servant_pubkey || device.servantPub; FM.save('fm.device', device);
     if (device.paired && !was) toast('Connected to your territory servant.');
+    if (device.paired && device.servantPub) await autoSendAll();
     if (device.paired && device.servantPub) {
       const key = await FM.keys.shared(device.priv, device.servantPub);
       const got = FM.load('fm.assigned', {}); // assignment id -> territory key
@@ -547,6 +567,7 @@ async function cloudSync() {
         if (active.has(id)) continue;
         delete got[id];
         if (!Object.values(got).includes(k) && territories[k]) {
+          if (pendingFor(k).length) { got[id] = k; continue; } // keep it until its notes have gone
           const title = FM.packTitle(territories[k]);
           delete territories[k]; delete newHouses[k];
           if (current === k) current = Object.keys(territories)[0] || null;
@@ -560,18 +581,30 @@ async function cloudSync() {
   } catch (e) { /* no signal or mailbox asleep: try again later */ }
   finally { syncing = false; }
 }
-async function sendCloud() {
-  const c = changes(); if (!c.length) return;
-  if (!navigator.onLine) return toast('You need signal to send. Try again when you have signal.');
-  const p = pack(), btn = $('#btnSend'); btn.disabled = true; btn.textContent = 'Sending…';
+/* Sends new or changed houses for one territory. Automatic sends are quiet unless something was sent. */
+async function sendCloud(k = current, auto = false) {
+  if (!k || !territories[k]) return false;
+  const c = pendingFor(k);
+  if (!c.length) { if (!auto) toast('Everything is already sent.'); return true; }
+  if (!navigator.onLine) { if (!auto) toast('No signal right now. Your notes will send by themselves when you have signal.', 5000); return false; }
+  const btn = $('#btnSend'); if (!auto) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  let ok = false;
   try {
     const key = await FM.keys.shared(device.priv, device.servantPub);
     const payload = await FM.keys.seal(key, JSON.stringify({ cols: FM.NWS_COLS, rows: c.map(x => x.row), who: settings.name || device.publisher || '', sent: new Date().toISOString() }));
-    await FM.sb.rpc('fm_send', { p_id: device.id, p_secret: device.secret, p_territory: FM.packKey(p), p_payload: payload });
-    const ls = FM.load('fm.lastSent', {}); const d = new Date(); ls[current] = `${FM.today()} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; FM.save('fm.lastSent', ls);
-    toast('Sent to your territory servant. Thank you!', 4500);
-  } catch (e) { toast('Could not send right now. Try again, or use "Send as a file instead".', 6000); }
-  btn.disabled = false; renderSend();
+    await FM.sb.rpc('fm_send', { p_id: device.id, p_secret: device.secret, p_territory: k, p_payload: payload });
+    for (const x of c) sentSig[k + ':' + rowKey(x.row)] = sig(x.row);
+    FM.save('fm.sentSig', sentSig);
+    const ls = FM.load('fm.lastSent', {}); const d = new Date(); ls[k] = `${FM.today()} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; FM.save('fm.lastSent', ls);
+    toast(auto ? `Notes for ${FM.packTitle(territories[k])} sent to your territory servant.` : 'Sent to your territory servant. Thank you!', 4500);
+    ok = true;
+  } catch (e) { if (!auto) toast('Could not send right now. It will try again by itself, or use "Send as a file instead".', 6000); }
+  if (tab === 'send') renderSend();
+  return ok;
+}
+async function autoSendAll() {
+  if (!cloudLinked() || !device.servantPub || !navigator.onLine) return;
+  for (const k of Object.keys(territories)) await sendCloud(k, true);
 }
 function renderLink() {
   const on = FM.cloudOn();
