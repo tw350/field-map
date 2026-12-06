@@ -5,12 +5,14 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = FM.esc;
 
+/* send: goes to the territory servant. The others are the publisher's own reminders. */
 const RESULTS = {
-  nh: { label: 'Not home', status: 'Not Home' },
-  talk: { label: 'Talked', status: 'At Home' },
-  rv: { label: 'Return visit', status: 'At Home' },
-  lit: { label: 'Left literature', status: null },
-  dnc: { label: 'Do not call', status: 'Do Not Call' }
+  nh: { label: 'Not home', status: 'Not Home', send: true },
+  dnc: { label: 'Do not call', status: 'Do Not Call', send: true },
+  nt: { label: 'No trespassing', status: null, note: 'No trespassing', send: true },
+  talk: { label: 'Talked', status: null },
+  rv: { label: 'Return visit', status: null },
+  lit: { label: 'Left literature', status: null }
 };
 
 /* ---------- saved data ---------- */
@@ -38,7 +40,15 @@ const ensureNote = h => {
   Object.assign(notes[k], { addr: `${h.num} ${h.st}`, name: h.name || '', terr: FM.packTitle(pack()), lat: h.lat, lon: h.lon });
   return notes[k];
 };
-const lastResult = h => { const n = noteOf(h); if (n && n.visits.length) return n.visits[n.visits.length - 1].r; return /do ?not ?call|^dnc$/i.test(h.status || '') ? 'dnc' : ''; };
+const lastResult = h => {
+  const n = noteOf(h), v = n ? n.visits : [];
+  const f = h.flag || FM.flagOf(h);
+  if (f === 'dnc' || v.some(x => x.r === 'dnc')) return 'dnc';
+  if (f === 'nt') return 'nt';
+  if (v.some(x => x.r === 'nt')) return 'nt';
+  if (v.length) return v[v.length - 1].r;
+  return /do ?not ?call|^dnc$/i.test(h.status || '') ? 'dnc' : /trespass/i.test(h.notes || '') ? 'nt' : '';
+};
 
 /* ---------- toast ---------- */
 let toastT;
@@ -86,7 +96,7 @@ function drawTerritory(fit) {
 }
 function paintPin() {
   if (!map) return;
-  FM.setHouses(map, houses().map(h => ({ id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r: lastResult(h) })), selected && selected.id);
+  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
 }
 function fitTerritory(animate = true) {
   const b = FM.bounds(pack()); if (!b || !map) return;
@@ -114,6 +124,11 @@ function openHouse(h) {
   $('#hTitle').textContent = `${h.num} ${h.st}`;
   $('#hWho').textContent = [h.type && h.type !== 'House' ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
   const n = noteOf(h) || { personal: '', shared: '', visits: [] };
+  const warn = lastResult(h), fromTerr = (h.flag || FM.flagOf(h)) === warn;
+  const fl = $('#hFlag');
+  fl.className = 'flag ' + (warn === 'dnc' || warn === 'nt' ? warn : 'hidden');
+  fl.innerHTML = warn === 'dnc' ? `DO NOT CALL<small>${fromTerr ? 'Marked by the territory servant. Do not visit.' : 'You marked this house.'}</small>` :
+                 warn === 'nt' ? `NO TRESPASSING<small>${fromTerr ? 'Marked by the territory servant.' : 'You marked this house.'}</small>` : '';
   $('#hDir').classList.toggle('hidden', h.lat == null);
   if (h.lat != null) $('#hDir').href = dirUrl(h.lat, h.lon);
   $('#hPersonal').value = n.personal || '';
@@ -125,7 +140,7 @@ function openHouse(h) {
 }
 function renderVisits(h) {
   const n = noteOf(h), last = lastResult(h);
-  $$('#quick button').forEach(b => b.classList.toggle('on', b.dataset.r === last));
+  $$('#quick button, #quick2 button').forEach(b => b.classList.toggle('on', b.dataset.r === last));
   const v = n ? n.visits.slice().reverse() : [];
   $('#hVisits').innerHTML = v.map((x, i) => `<li><span><span class="tag ${x.r}">${esc(RESULTS[x.r].label)}</span> ${esc(x.d)}</span>${i === 0 ? '<button class="btn" type="button" id="undo" style="min-height:40px;padding:4px 12px;font-size:16px">Undo</button>' : ''}</li>`).join('');
   const u = $('#undo'); if (u) u.addEventListener('click', () => { n.visits.pop(); saveAll(); renderVisits(h); paintPin(h); toast('Removed'); });
@@ -146,11 +161,11 @@ function saveText() {
   if (m.shared !== s) m.sharedDate = FM.today();
   m.personal = p; m.shared = s; saveAll();
 }
-$$('#quick button').forEach(b => b.addEventListener('click', () => {
+$$('#quick button, #quick2 button').forEach(b => b.addEventListener('click', () => {
   const h = selected; if (!h) return;
   const n = ensureNote(h);
   n.visits.push({ d: FM.today(), r: b.dataset.r });
-  saveText(); saveAll(); renderVisits(h); paintPin(h);
+  saveText(); saveAll(); renderVisits(h); paintPin(h); openHouse(h);
   toast(`${RESULTS[b.dataset.r].label} – saved`);
 }));
 ['#hPersonal', '#hShared'].forEach(s => $(s).addEventListener('input', () => { clearTimeout(window._st); window._st = setTimeout(saveText, 600); }));
@@ -196,7 +211,7 @@ function renderList() {
   const list = houses().filter(h => !q || `${h.num} ${h.st} ${h.name}`.toLowerCase().includes(q));
   $('#list').innerHTML = list.length ? byStreet(list).map(([st, hs]) => `<div class="street">${esc(st)}</div>` + hs.map(h => {
     const r = lastResult(h), n = noteOf(h);
-    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(RESULTS[r].label)}</span>` : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
+    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(r === 'dnc' || r === 'nt' ? FM.FLAG_LABEL[r] : RESULTS[r].label)}</span>` : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
   }).join('')).join('') : '<p class="empty">No houses match.</p>';
   $$('#list .item').forEach(b => b.addEventListener('click', () => openHouse(houses().find(h => h.id === b.dataset.id))));
 }
@@ -222,11 +237,17 @@ $('#noteSearch').addEventListener('input', renderNotes);
 function changes() {
   const p = pack(), out = [], who = (settings.name || '').trim();
   for (const h of houses()) {
-    const n = noteOf(h), last = n && n.visits.length ? n.visits[n.visits.length - 1] : null;
-    const status = last && RESULTS[last.r].status ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
-    const statusChanged = last && RESULTS[last.r].status && RESULTS[last.r].status !== FM.cleanStatus(h.status || '');
-    if (!h.isNew && !statusChanged && !(n && n.shared)) continue;
-    const add = n && n.shared ? `${n.sharedDate || FM.today()}${who ? ' ' + who : ''}: ${n.shared}` : '';
+    const n = noteOf(h), v = n ? n.visits : [];
+    const sent = v.filter(x => RESULTS[x.r] && RESULTS[x.r].send && RESULTS[x.r].status);
+    const last = sent[sent.length - 1];
+    const status = last ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
+    const statusChanged = last && status !== FM.cleanStatus(h.status || '');
+    const nt = (h.flag || FM.flagOf(h)) === 'nt' ? null : v.find(x => x.r === 'nt');
+    if (!h.isNew && !statusChanged && !nt && !(n && n.shared)) continue;
+    const adds = [];
+    if (nt && (h.flag || FM.flagOf(h)) !== 'nt' && !/trespass/i.test(h.notes || '')) adds.push(`${nt.d}${who ? ' ' + who : ''}: No trespassing`);
+    if (n && n.shared) adds.push(`${n.sharedDate || FM.today()}${who ? ' ' + who : ''}: ${n.shared}`);
+    const add = adds.join(' | ');
     out.push({ h, n, status, row: {
       TerritoryID: p.tid, TerritoryNumber: p.num, CategoryCode: p.cat, Category: p.catName || p.cat,
       TerritoryAddressID: h.isNew || String(h.id).startsWith('c') ? '' : h.id, Type: h.type || 'House', Status: status || 'Available',
@@ -241,7 +262,7 @@ function renderSend() {
   const c = changes();
   $('#sendSummary').textContent = c.length ? `${c.length} ${c.length === 1 ? 'house has' : 'houses have'} something to send.` : 'Nothing to send yet.';
   $('#btnSend').disabled = !c.length;
-  $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
+  $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
 }
 $('#btnSend').addEventListener('click', async () => {
   const c = changes(); if (!c.length) return;
@@ -326,8 +347,19 @@ async function makePdf(p) {
   const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
   const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
   g.font = `700 ${15 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  // Do Not Call / No Trespassing houses are always marked on the printed map.
   for (const h of houses()) {
-    if (!withNums || h.lat == null) continue;
+    const w = lastResult(h); if ((w !== 'dnc' && w !== 'nt') || h.lat == null) continue;
+    const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr, col = w === 'dnc' ? '#b91c1c' : '#111827';
+    g.fillStyle = col; g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr;
+    g.beginPath(); g.arc(x, y, 7 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = 2.2 * dpr; g.beginPath(); g.moveTo(x - 3.5 * dpr, y - 3.5 * dpr); g.lineTo(x + 3.5 * dpr, y + 3.5 * dpr); g.moveTo(x + 3.5 * dpr, y - 3.5 * dpr); g.lineTo(x - 3.5 * dpr, y + 3.5 * dpr); g.stroke();
+    g.font = `800 ${13 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle';
+    const t = `${h.num} ${FM.FLAG_LABEL[w]}`; g.lineWidth = 4 * dpr; g.strokeText(t, x + 10 * dpr, y); g.fillStyle = col; g.fillText(t, x + 10 * dpr, y);
+    g.textAlign = 'center';
+  }
+  for (const h of houses()) {
+    if (!withNums || h.lat == null || ['dnc', 'nt'].includes(lastResult(h))) continue;
     const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr;
     g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5 * dpr;
     g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -393,10 +425,12 @@ async function makePdf(p) {
     let x = LM;
     cols.forEach(([t, w], i) => {
       doc.rect(x, y, w, rh);
-      const v = i === 0 ? h.num : i === 1 ? st : (withNotes && i === 2) ? noteLines : '';
+      const wr = lastResult(h), warnTxt = wr === 'dnc' || wr === 'nt' ? FM.FLAG_LABEL[wr] : '';
+      const v = i === 0 ? h.num : i === 1 ? (warnTxt ? `${st}  -  ${warnTxt}` : st) : (withNotes && i === 2) ? noteLines : '';
+      if (i === 1 && warnTxt) { doc.setFont('helvetica', 'bold'); if (wr === 'dnc') doc.setTextColor(185, 28, 28); }
       if (i === 0) doc.setFont('helvetica', 'bold');
       if (v) doc.text(v, x + 4, y + 13, { maxWidth: w - 8 });
-      if (i === 0) doc.setFont('helvetica', 'normal');
+      if (i === 0 || i === 1) { doc.setFont('helvetica', 'normal'); doc.setTextColor(0, 0, 0); }
       x += w;
     });
     y += rh;

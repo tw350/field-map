@@ -85,6 +85,13 @@
       <textarea class="link hidden" id="linkBox" readonly aria-label="Territory link"></textarea>
     </section>
 
+    <section class="step" id="s7">
+      <h2>Notes back from a publisher</h2>
+      <p>When a publisher emails you their notes file, load it here too. Do Not Call and No Trespassing houses are then marked in this territory for the next publisher.</p>
+      <button class="btn" type="button" id="pickPub">Load notes from a publisher</button>
+      <p class="hint">You can also click any house on the map to mark it Do Not Call or No Trespassing yourself.</p>
+    </section>
+
     <section class="step" id="s6">
       <h2><b>6</b>Update NW Scheduler (optional)</h2>
       <p>Make a file that puts these map locations into NW Scheduler, so NW Publisher shows the same dots.</p>
@@ -105,6 +112,7 @@
 </div>
 <div class="toast hidden" id="toast" role="status"></div>
 <input type="file" id="fNws" accept=".csv,text/csv" class="hidden">
+<input type="file" id="fPub" accept=".csv,text/csv" class="hidden">
 <input type="file" id="fBackup" accept=".json,application/json" class="hidden">
 <input type="file" id="fKml" accept=".kml,.xml,application/vnd.google-earth.kml+xml" class="hidden">
 <script src="vendor/maplibre-gl.js"></script>

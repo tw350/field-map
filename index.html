@@ -62,7 +62,7 @@
   <div class="card">
     <h3>Send to territory servant</h3>
     <p id="sendSummary"></p>
-    <p class="hint">Only notes you wrote for the territory servant, results like Not home or Do not call, and new houses are sent. Your own notes are never sent.</p>
+    <p class="hint">Only Not home, Do not call, No trespassing, notes you wrote for the territory servant, and new houses are sent. Talked, Return visit and Left literature stay on your phone. Your own notes are never sent.</p>
     <button class="btn primary big" id="btnSend" type="button">Send file</button>
     <p class="hint">You need signal to send. Choose Messages or Mail and send it to your territory servant.</p>
   </div>
@@ -101,7 +101,7 @@
   <div class="card" id="installCard2"></div>
   <div class="card">
     <h3>Pin colors</h3>
-    <p><span class="tag">White</span> not visited &nbsp; <span class="tag nh">Not home</span> &nbsp; <span class="tag talk">Talked</span> &nbsp; <span class="tag rv">Return visit</span> &nbsp; <span class="tag lit">Left literature</span> &nbsp; <span class="tag dnc">Do not call</span></p>
+    <p><span class="tag">White</span> not visited &nbsp; <span class="tag nh">Not home</span> &nbsp; <span class="tag talk">Talked</span> &nbsp; <span class="tag rv">Return visit</span> &nbsp; <span class="tag lit">Left literature</span> &nbsp; <span class="tag dnc">Do not call</span> &nbsp; <span class="tag nt">No trespassing</span></p>
   </div>
   <p class="hint">Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
 </div></section>
@@ -121,13 +121,19 @@
     <div style="flex:1"><h2 id="hTitle"></h2><p class="who" id="hWho"></p></div>
     <button class="btn" id="hClose" type="button">Close</button>
   </div>
+  <div id="hFlag" class="flag hidden" role="alert"></div>
   <a class="btn big" id="hDir" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin:0 0 6px">Directions to this house</a>
+  <p class="hint" style="margin:6px 0 0">Sent to the territory servant:</p>
   <div class="quick" id="quick">
     <button class="q-nh" data-r="nh" type="button">Not home</button>
+    <button class="q-dnc" data-r="dnc" type="button">Do not call</button>
+    <button class="q-nt" data-r="nt" type="button" style="grid-column:1/-1">No trespassing</button>
+  </div>
+  <p class="hint" style="margin:0">Just for me (not sent):</p>
+  <div class="quick quick3" id="quick2">
     <button class="q-talk" data-r="talk" type="button">Talked</button>
     <button class="q-rv" data-r="rv" type="button">Return visit</button>
     <button class="q-lit" data-r="lit" type="button">Left literature</button>
-    <button class="q-dnc" data-r="dnc" type="button" style="grid-column:1/-1">Do not call</button>
   </div>
   <ul class="visits" id="hVisits"></ul>
   <label class="lbl" for="hPersonal">My notes (stay on my phone)</label>

@@ -58,7 +58,11 @@ function rows(t = T()) {
     else out.push(Object.assign({}, c));
   }
   for (const n of t.nws || []) if (!used.has(n.id)) { const o = (t.oldCoords || {})[n.id]; out.push(Object.assign({}, n, { nwsId: n.id, lat: o ? o[0] : null, lon: o ? o[1] : null })); }
-  for (const r of out) { const m = t.coords[r.id]; if (m) { r.lat = m[0]; r.lon = m[1]; } }
+  for (const r of out) {
+    const m = t.coords[r.id]; if (m) { r.lat = m[0]; r.lon = m[1]; }
+    const mk = (t.marks || {})[r.id];
+    r.flag = mk === 'none' ? '' : mk || FM.flagOf(r);
+  }
   const gone = new Set(t.removed || []);
   return out.filter(r => !gone.has(r.id) && !(r.county && gone.has(r.county)));
 }
@@ -77,7 +81,7 @@ function fit() {
   const t = T(); if (!t) return;
   const b = FM.bounds({ addresses: rows(), boundary: t.boundary }); if (b) map.fitBounds(b, { padding: 60, maxZoom: 17, animate: false });
 }
-function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon })), dragging); }
+function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon, r: r.flag, warn: r.flag })), dragging); }
 function drawBoundary() {
   const t = T(), b = t ? t.boundary || [] : [];
   FM.setBoundary(map, b);
@@ -92,7 +96,7 @@ function render(doFit) {
   $('#newTerr').classList.toggle('hidden', !!t);
   $('#tDelete').classList.toggle('hidden', !t);
   $('#sTitle').textContent = t ? `· ${t.meta.catName} ${t.meta.num}` : '';
-  ['#s2', '#s3', '#s4', '#s5', '#s6'].forEach(s => $(s).classList.toggle('off', !t));
+  ['#s2', '#s3', '#s4', '#s5', '#s6', '#s7'].forEach(s => $(s).classList.toggle('off', !t));
   drawBoundary(); drawHouses();
   if (!t) { $('#hInfo').textContent = 'Choose or start a territory first.'; $('#unplaced').innerHTML = ''; $('#nwsInfo').textContent = ''; return; }
   const all = rows(), unplaced = all.filter(r => r.lat == null);
@@ -187,8 +191,20 @@ let popup = null;
 function houseMenu(r) {
   popup && popup.remove();
   const el = document.createElement('div'); el.style.cssText = 'font-size:16px;min-width:200px';
-  el.innerHTML = `<strong style="font-size:18px">${esc(r.num)} ${esc(r.st)}</strong><br><span class="hint">${r.nwsId ? 'Linked to NW Scheduler' : 'From county records only'}${r.type && r.type !== 'House' ? ' · ' + esc(r.type) : ''}</span><br><button class="btn danger" type="button" style="margin-top:8px;min-height:44px">Remove this house</button>`;
-  el.querySelector('button').onclick = () => {
+  const f = r.flag;
+  el.innerHTML = `<strong style="font-size:18px">${esc(r.num)} ${esc(r.st)}</strong><br><span class="hint">${r.nwsId ? 'Linked to NW Scheduler' : 'From county records only'}${r.type && r.type !== 'House' ? ' · ' + esc(r.type) : ''}</span>
+    ${f ? `<p style="margin:6px 0;font-weight:800;color:${f === 'dnc' ? '#b91c1c' : '#111827'}">${FM.FLAG_LABEL[f]}</p>` : ''}
+    <div style="display:grid;gap:6px;margin-top:8px">
+      ${f !== 'dnc' ? '<button class="btn" type="button" data-m="dnc" style="min-height:42px;border-color:#b91c1c;color:#b91c1c">Mark Do Not Call</button>' : ''}
+      ${f !== 'nt' ? '<button class="btn" type="button" data-m="nt" style="min-height:42px;border-color:#111827;color:#111827">Mark No Trespassing</button>' : ''}
+      ${f ? '<button class="btn" type="button" data-m="none" style="min-height:42px">Clear mark</button>' : ''}
+      <button class="btn danger" type="button" data-rm="1" style="min-height:42px">Remove this house</button>
+    </div>`;
+  el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+    const t = T(); t.marks = t.marks || {}; t.marks[r.id] = b.dataset.m; save(); popup.remove(); render();
+    toast(b.dataset.m === 'none' ? `Mark cleared on ${r.num} ${r.st}.` : `${r.num} ${r.st} marked ${FM.FLAG_LABEL[b.dataset.m]}. Send the territory again so publishers see it.`, 6000);
+  });
+  el.querySelector('[data-rm]').onclick = () => {
     const t = T(); t.removed = t.removed || []; t.removed.push(r.id); if (r.county) t.removed.push(r.county);
     save(); popup.remove(); render(); toast(`${r.num} ${r.st} removed. You can bring it back in step 3.`);
   };
@@ -278,12 +294,31 @@ $('#fNws').addEventListener('change', async e => {
   relink(t); save(); render(true);
 });
 
+/* ---------- notes back from a publisher: apply Do Not Call / No Trespassing to the territory ---------- */
+$('#pickPub').addEventListener('click', () => $('#fPub').click());
+$('#fPub').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
+  const list = FM.csvObjects(await f.text());
+  if (!list.length || !('Street' in list[0])) return toast('That does not look like a notes file from Field Map.', 5000);
+  const all = rows(), key = (n, st) => String(n).trim().toUpperCase() + '|' + core(st).join(' ');
+  let dnc = 0, nt = 0, miss = 0; t.marks = t.marks || {};
+  for (const x of list) {
+    const isD = /do ?not ?call|^dnc$/i.test(x.Status || ''), isT = /trespass/i.test(x.Notes || '');
+    if (!isD && !isT) continue;
+    const r = all.find(r => x.TerritoryAddressID && r.nwsId === x.TerritoryAddressID) || all.find(r => key(r.num, r.st) === key(x.Number, x.Street));
+    if (!r) { miss++; continue; }
+    if (isD) { t.marks[r.id] = 'dnc'; dnc++; } else if (r.flag !== 'dnc') { t.marks[r.id] = 'nt'; nt++; }
+  }
+  save(); render();
+  toast(`${dnc} Do Not Call and ${nt} No Trespassing marks added to ${t.meta.catName} ${t.meta.num}.${miss ? ` ${miss} houses weren't found.` : ''} Also import the file into NW Scheduler.`, 8000);
+});
+
 /* ---------- step 5: share ---------- */
 function buildPack() {
   const t = T();
   return Object.assign({ v: 1 }, t.meta, {
     boundary: t.boundary && t.boundary.length > 2 ? t.boundary : null,
-    addresses: rows().map(r => ({ id: r.id, num: r.num, st: r.st, city: r.city, zip: r.zip, state: r.state, name: '', type: r.type, status: r.status, notes: r.notes, lat: r.lat, lon: r.lon }))
+    addresses: rows().map(r => ({ id: r.id, num: r.num, st: r.st, city: r.city, zip: r.zip, state: r.state, name: '', type: r.type, status: r.status, notes: r.notes, lat: r.lat, lon: r.lon, flag: r.flag }))
   });
 }
 async function link() {
