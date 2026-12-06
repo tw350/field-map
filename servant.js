@@ -21,7 +21,7 @@ const T = () => S.terr[S.current] || null;
 const keyOf = (cat, num) => `${String(cat).trim().toUpperCase()}-${String(num).trim()}`;
 
 /* ---------- street matching ---------- */
-const SKIP = new Set('N S E W NE NW SE SW NORTH SOUTH EAST WEST NORTHEAST NORTHWEST SOUTHEAST SOUTHWEST ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD BOULEVARD WAY PL PLACE HWY HIGHWAY TRL PIKE PKWY TER TERRACE STEET'.split(' '));
+const SKIP = new Set('N S E W NE NW SE SW NORTH SOUTH EAST WEST NORTHEAST NORTHWEST SOUTHEAST SOUTHWEST COUNTY CR ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD BOULEVARD WAY PL PLACE HWY HIGHWAY TRL PIKE PKWY TER TERRACE STEET'.split(' '));
 const core = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !SKIP.has(w));
 const subset = (a, b) => a.every(w => b.includes(w));
 function relink(t) {
@@ -54,7 +54,7 @@ function rows(t = T()) {
   const used = new Set(), out = [];
   for (const c of t.county || []) {
     const n = byId[t.link[c.id]];
-    if (n) { used.add(n.id); out.push(Object.assign({}, n, { lat: c.lat, lon: c.lon, type: n.type || c.type, nwsId: n.id, county: c.id })); }
+    if (n) { used.add(n.id); out.push(Object.assign({}, n, { lat: c.lat, lon: c.lon, type: n.type || c.type, nwsId: n.id, county: c.id, cst: c.st, cnum: c.num })); }
     else out.push(Object.assign({}, c));
   }
   for (const n of t.nws || []) if (!used.has(n.id)) { const o = (t.oldCoords || {})[n.id]; out.push(Object.assign({}, n, { nwsId: n.id, lat: o ? o[0] : null, lon: o ? o[1] : null })); }
@@ -221,7 +221,9 @@ function countyRow(a, g) {
   const type = /^40[0-3]/.test(code) ? 'Apartment' : /^[34]/.test(code) ? 'Business' : /^6/.test(code) ? 'Other' : 'House';
   const base = String(a.add_number != null ? a.add_number : a.geohousenum || '').trim() + (a.addnum_suf ? String(a.addnum_suf).trim() : '');
   const unit = a.geounit ? String(a.geounit).trim() : '';
-  const st = [a.geopredir, title(a.st_name || a.geostreetname), a.st_postyp || title(a.geostreettype)].filter(Boolean).join(' ').trim();
+  // e.g. "E" + "County Road" + "400" + "N" = "E County Road 400 N"; "SE" + "Main" + "Street" = "SE Main Street"
+  const st = [a.geopredir, title(a.st_premod), a.st_pretyp, a.st_presep, title(a.st_name || a.geostreetname), a.st_postyp || title(a.geostreettype), a.geosufdir, title(a.st_posmod)]
+    .map(x => (x == null ? '' : String(x).trim())).filter(Boolean).join(' ');
   return { id: 'c' + a.objectid, base: base.toUpperCase(), num: base + (unit ? ' #' + unit : ''), st, city: title(a.post_comm || a.geocity || ''), zip: a.geozip || a.esri_zip || '', state: 'IN', type, status: 'Available', notes: '', lat: +g.y.toFixed(6), lon: +g.x.toFixed(6) };
 }
 $('#getHouses').addEventListener('click', async () => {
@@ -230,7 +232,7 @@ $('#getHouses').addEventListener('click', async () => {
   try {
     const ring = [...t.boundary, t.boundary[0]];
     const geometry = JSON.stringify({ rings: [ring], spatialReference: { wkid: 4326 } });
-    const fields = 'objectid,add_number,addnum_suf,geohousenum,geounit,geopredir,st_name,geostreetname,st_postyp,geostreettype,post_comm,geocity,geozip,esri_zip,dlgf_prop_class_code';
+    const fields = 'objectid,add_number,addnum_suf,geohousenum,geounit,geopredir,st_premod,st_pretyp,st_presep,st_name,geostreetname,st_postyp,geostreettype,geosufdir,st_posmod,post_comm,geocity,geozip,esri_zip,dlgf_prop_class_code';
     let offset = 0, got = [];
     for (;;) {
       const body = new URLSearchParams({ where: '1=1', geometry, geometryType: 'esriGeometryPolygon', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: fields, outSR: '4326', returnGeometry: 'true', f: 'json', resultOffset: String(offset), resultRecordCount: '1000' });
@@ -302,12 +304,12 @@ $('#saveFile').addEventListener('click', () => { if (!T() || !rows().length) ret
 /* ---------- step 6: NW Scheduler file ---------- */
 $('#mkPins').addEventListener('click', () => {
   const t = T(); if (!t) return;
-  const addMissing = $('#addMissing').checked;
+  const addMissing = $('#addMissing').checked, official = $('#official').checked;
   const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
   const out = rows().filter(r => r.lat != null && (r.nwsId || addMissing)).map(r => ({
     TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,
     TerritoryAddressID: r.nwsId || '', Type: r.type || 'House', Status: r.status || 'Available', Latitude: r.lat, Longitude: r.lon,
-    Number: r.num, Street: r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || ''
+    Number: official && r.cnum ? r.cnum : r.num, Street: official && r.cst ? r.cst : r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || ''
   }));
   if (!out.length) return toast((t.nws || []).length ? 'Nothing to send yet.' : 'Link to NW Scheduler in step 4 first, or tick "Also add houses".', 5000);
   FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} for NW Scheduler.csv`, FM.toCSV(COLS, out), 'text/csv', 'For NW Scheduler');
