@@ -148,15 +148,58 @@ FM.printLook = map => {
     if (l.type === 'line' && /road|street|highway|transportation|tunnel|bridge/i.test(l.id)) {
       const w = mul(map.getPaintProperty(l.id, 'line-width'), 1.7); if (w != null) set(l.id, 'p', 'line-width', w);
     }
-    if (l.type === 'symbol' && /road|street|highway|transportation/i.test(l.id)) {
-      const t = mul(map.getLayoutProperty(l.id, 'text-size'), 1.3); if (t != null) set(l.id, 'l', 'text-size', t);
-    }
+    // The map's own road names are hidden for printing; the printout draws every street name itself.
+    if (l.type === 'symbol' && /road|street|highway|transportation/i.test(l.id) && !/shield/i.test(l.id)) set(l.id, 'l', 'visibility', 'none');
   }
   set('boundary-halo', 'p', 'line-opacity', 0);
   set('boundary-line', 'p', 'line-width', 3);
   set('boundary-line', 'p', 'line-dasharray', [3, 1.5]);
   set('outside-mask', 'p', 'fill-opacity', 0.18);
   return () => { for (const [id, kind, prop, old] of saved.reverse()) try { kind === 'p' ? map.setPaintProperty(id, prop, old) : map.setLayoutProperty(id, prop, old); } catch (e) {} };
+};
+
+/* ---------- street names for the printout ----------
+   One label per street, along the street. Names come from the map data; streets it has no name for
+   are labelled from the territory's own addresses, centred among their houses. Returns [{name,x,y,angle}] in screen px. */
+FM.streetLabels = (map, houses) => {
+  const W = map.getCanvas().clientWidth, H = map.getCanvas().clientHeight, inside = p => p.x > 10 && p.y > 10 && p.x < W - 10 && p.y < H - 10;
+  const key = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !/^(N|S|E|W|NE|NW|SE|SW|ST|STREET|AVE|AVENUE|RD|ROAD|LN|LANE|DR|DRIVE|CIR|CIRCLE|CT|COURT|ALY|ALLEY|WAY|PL|BLVD|HWY|PIKE)$/.test(w)).join(' ');
+  const best = {};
+  let src; try { const ss = map.getStyle().sources; src = Object.keys(ss).find(k => ss[k].type === 'vector'); } catch (e) {}
+  let feats = []; try { if (src) feats = map.querySourceFeatures(src, { sourceLayer: 'transportation_name' }); } catch (e) {}
+  for (const f of feats) {
+    const name = f.properties && (f.properties.name || f.properties['name:en'] || f.properties['name:latin']); if (!name) continue;
+    const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const line of lines) {
+      const pts = line.map(c => map.project(c)).filter(inside); if (pts.length < 2) continue;
+      let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      if (!best[name] || len > best[name].len) best[name] = { len, pts };
+    }
+  }
+  const out = [], named = new Set();
+  for (const [name, b] of Object.entries(best)) {
+    if (b.len < 40) continue;
+    let half = b.len / 2, i = 1;
+    for (; i < b.pts.length; i++) { const d = Math.hypot(b.pts[i].x - b.pts[i - 1].x, b.pts[i].y - b.pts[i - 1].y); if (half <= d) break; half -= d; }
+    i = Math.min(i, b.pts.length - 1);
+    const a = b.pts[i - 1], c = b.pts[i], d = Math.hypot(c.x - a.x, c.y - a.y) || 1, t = Math.min(1, half / d);
+    out.push({ name, x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t, angle: Math.atan2(c.y - a.y, c.x - a.x), len: b.len });
+    named.add(key(name));
+  }
+  // Streets the map has no name for: use the houses on them.
+  const byStreet = {};
+  for (const h of houses) if (h.lat != null && h.st) (byStreet[h.st] = byStreet[h.st] || []).push(map.project([h.lon, h.lat]));
+  for (const [st, pts] of Object.entries(byStreet)) {
+    if (named.has(key(st)) || !key(st)) continue;
+    const ps = pts.filter(inside); if (!ps.length) continue;
+    const mx = ps.reduce((s, p) => s + p.x, 0) / ps.length, my = ps.reduce((s, p) => s + p.y, 0) / ps.length;
+    let sxx = 0, syy = 0, sxy = 0; for (const p of ps) { sxx += (p.x - mx) ** 2; syy += (p.y - my) ** 2; sxy += (p.x - mx) * (p.y - my); }
+    const angle = ps.length > 1 ? 0.5 * Math.atan2(2 * sxy, sxx - syy) : 0;
+    out.push({ name: st, x: mx, y: my, angle, len: 0 });
+    named.add(key(st));
+  }
+  for (const l of out) { if (l.angle > Math.PI / 2) l.angle -= Math.PI; if (l.angle < -Math.PI / 2) l.angle += Math.PI; }
+  return out;
 };
 
 /* ---------- house dots with numbers ---------- */

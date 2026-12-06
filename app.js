@@ -326,6 +326,30 @@ async function makePdf(p) {
     g.lineWidth = 4 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
     g.strokeText(h.num, x, y - 12 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 12 * dpr);
   }
+  // Street names, drawn along each street with a white outline so they read over anything.
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.font = `700 ${15 * dpr}px Helvetica, Arial, sans-serif`;
+  const placed = [];
+  const boxOf = (x, y, w, a) => { const c = Math.abs(Math.cos(a)), s2 = Math.abs(Math.sin(a)), hw = (w * c + 14 * s2) / 2, hh = (w * s2 + 14 * c) / 2; return [x - hw, y - hh, x + hw, y + hh]; };
+  const poly = (p.boundary || []).map(c => map.project(c));
+  const inPoly = (x, y) => { if (poly.length < 3) return true; let r = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) r = !r; } return r; };
+  const hits = b => placed.some(o => b[0] < o[2] + 4 && b[2] > o[0] - 4 && b[1] < o[3] + 4 && b[3] > o[1] - 4);
+  // Longest streets first; a name that would overlap another slides along its street, or is left off.
+  for (const l of FM.streetLabels(map, houses()).sort((a, b) => b.len - a.len)) {
+    let spot = null, size = 15, w = 0;
+    for (const fs of [15, 12, 10]) {
+      g.font = `700 ${fs * dpr}px Helvetica, Arial, sans-serif`; w = g.measureText(l.name).width / dpr;
+      spot = [0, 20, -20, 40, -40, 70, -70, 100, -100].map(d => [l.x + Math.cos(l.angle) * d, l.y + Math.sin(l.angle) * d])
+        .find(([x, y], i) => !hits(boxOf(x, y, w, l.angle)) && (i === 0 || l.len > 0 || inPoly(x, y)));
+      if (spot) { size = fs; break; }
+    }
+    if (!spot) continue;
+    placed.push(boxOf(spot[0], spot[1], w, l.angle));
+    g.save(); g.translate(spot[0] * dpr, spot[1] * dpr); g.rotate(l.angle);
+    g.font = `700 ${size * dpr}px Helvetica, Arial, sans-serif`;
+    g.lineWidth = (size / 3) * dpr; g.strokeStyle = 'rgba(255,255,255,0.95)'; g.strokeText(l.name, 0, 0);
+    g.fillStyle = '#1f2937'; g.fillText(l.name, 0, 0); g.restore();
+  }
   undoLook();
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
   el.setAttribute('style', old); map.resize(); fitTerritory(false);
