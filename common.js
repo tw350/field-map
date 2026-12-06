@@ -285,7 +285,9 @@ FM.saveOffline = async (bbox, onProgress) => {
 /* ---------- file share / download ---------- */
 FM.shareOrDownload = async (filename, text, mime, title) => {
   const file = new File([text], filename, { type: mime });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  // Phones and tablets get their share menu; computers (mouse) save straight to Downloads.
+  const computer = matchMedia('(pointer: fine)').matches && !matchMedia('(pointer: coarse)').matches;
+  if (!computer && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title }); return 'shared'; }
     catch (e) { if (e.name === 'AbortError') return 'cancelled'; }
   }

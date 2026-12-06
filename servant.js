@@ -311,7 +311,7 @@ $('#mkPins').addEventListener('click', () => {
   }));
   if (!out.length) return toast((t.nws || []).length ? 'Nothing to send yet.' : 'Link to NW Scheduler in step 4 first, or tick "Also add houses".', 5000);
   FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} for NW Scheduler.csv`, FM.toCSV(COLS, out), 'text/csv', 'For NW Scheduler');
-  toast(`${out.length} addresses in the file. Import it into NW Scheduler.`);
+  toast(`Saved "${t.meta.cat}-${t.meta.num} for NW Scheduler.csv" (${out.length} addresses) to Downloads. Import it into NW Scheduler.`, 7000);
 });
 
 /* ---------- backup ---------- */
