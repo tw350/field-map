@@ -36,6 +36,26 @@
 <header class="top"><h1>Territory servant <span class="sub" id="sTitle"></span></h1><a class="pill" href="index.html" style="text-decoration:none">Publisher view</a></header>
 <div class="wrap">
   <div class="panel">
+    <section class="step hidden" id="cloudBox">
+      <h2>Publishers' phones</h2>
+      <div id="cloudOut">
+        <p>Sign in to assign territories and receive notes automatically.</p>
+        <label class="lbl" for="cEmail">Email</label><input type="text" id="cEmail" autocomplete="username" inputmode="email">
+        <label class="lbl" for="cPass">Password</label><input type="password" id="cPass" autocomplete="current-password">
+        <button class="btn primary" type="button" id="cSignIn">Sign in</button>
+      </div>
+      <div id="cloudIn" class="hidden">
+        <p class="hint" id="cWho"></p>
+        <div id="phones"></div>
+        <label class="lbl">Connect a phone</label>
+        <p class="hint">The publisher opens Field Map and reads you the code it shows.</p>
+        <div class="two"><input type="text" id="pCode" placeholder="Code, like K7M-42Q" autocomplete="off" style="text-transform:uppercase"><input type="text" id="pName" placeholder="Publisher's name" autocomplete="off"></div>
+        <button class="btn primary" type="button" id="pConnect">Connect phone</button>
+        <p id="inbox" class="hint"></p>
+        <button class="btn" type="button" id="cSignOut">Sign out</button>
+      </div>
+    </section>
+
     <section class="step">
       <h2><b>1</b>Which territory?</h2>
       <select id="terrPick" aria-label="Saved territories"></select>
@@ -78,6 +98,13 @@
 
     <section class="step" id="s5">
       <h2><b>5</b>Send to a publisher</h2>
+      <div id="assignBox" class="hidden">
+        <label class="lbl" for="aWho">Assign to</label>
+        <select id="aWho"></select>
+        <button class="btn primary big" type="button" id="aGo">Assign territory</button>
+        <div id="holders"></div>
+        <p class="hint" style="margin-top:12px">Or send a link instead:</p>
+      </div>
       <button class="btn primary big" type="button" id="shareLink">Share territory link</button>
       <button class="btn" type="button" id="copyLink">Copy link</button>
       <button class="btn" type="button" id="saveFile">Save as file</button>
@@ -86,9 +113,14 @@
     </section>
 
     <section class="step" id="s7">
-      <h2>Notes back from a publisher</h2>
-      <p>When a publisher emails you their notes file, load it here too. Do Not Call and No Trespassing houses are then marked in this territory for the next publisher.</p>
-      <button class="btn" type="button" id="pickPub">Load notes from a publisher</button>
+      <h2>Notes back from publishers</h2>
+      <div id="notesBox" class="hidden">
+        <p id="notesInfo">Checking…</p>
+        <button class="btn primary big" type="button" id="nDownload">Download for NW Scheduler</button>
+        <p class="hint">Downloads one file with every publisher's notes for this territory, ready to import. Do Not Call and No Trespassing houses are marked here for the next publisher too.</p>
+      </div>
+      <p>Got a notes file by email instead? Load it here too, then import it into NW Scheduler.</p>
+      <button class="btn" type="button" id="pickPub">Load notes from a file</button>
       <p class="hint">You can also click any house on the map to mark it Do Not Call or No Trespassing yourself.</p>
     </section>
 
@@ -117,6 +149,7 @@
 <input type="file" id="fKml" accept=".kml,.xml,application/vnd.google-earth.kml+xml" class="hidden">
 <script src="vendor/maplibre-gl.js"></script>
 <script src="common.js"></script>
+<script src="config.js"></script>
 <script src="servant.js"></script>
 </body>
 </html>

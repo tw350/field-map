@@ -262,16 +262,23 @@ function renderSend() {
   const c = changes();
   $('#sendSummary').textContent = c.length ? `${c.length} ${c.length === 1 ? 'house has' : 'houses have'} something to send.` : 'Nothing to send yet.';
   $('#btnSend').disabled = !c.length;
+  const linked = cloudLinked();
+  $('#btnSend').textContent = linked ? 'Send to territory servant' : 'Send file';
+  $('#btnSendFile').classList.toggle('hidden', !linked || !c.length);
+  const last = (FM.load('fm.lastSent', {}))[current];
+  $('#sendHint').textContent = linked ? `You need signal to send. It goes straight to your territory servant.${last ? ' Last sent ' + last + '.' : ''}` : 'You need signal to send. Choose Messages or Mail and send it to your territory servant.';
   $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
 }
-$('#btnSend').addEventListener('click', async () => {
+$('#btnSend').addEventListener('click', () => cloudLinked() ? sendCloud() : sendFile());
+$('#btnSendFile').addEventListener('click', () => sendFile());
+async function sendFile() {
   const c = changes(); if (!c.length) return;
   const p = pack();
   const csv = FM.toCSV(FM.NWS_COLS, c.map(x => x.row));
   const r = await FM.shareOrDownload(`Territory ${p.cat}-${p.num} notes ${FM.isoDay()}.csv`, csv, 'text/csv', `Territory ${FM.packTitle(p)} notes`);
   if (r === 'downloaded') toast('The file was saved. Send it to your territory servant by email or text.', 5000);
   if (r === 'shared') toast('Sent. Thank you!');
-});
+}
 
 /* ---------- more: territories, offline, name, install ---------- */
 function renderMore() {
@@ -303,8 +310,8 @@ function renderInstall() {
   ['#installCard', '#installCard2'].forEach(s => { $(s).innerHTML = html; $(s).classList.toggle('hidden', !html); });
 }
 
-async function saveMapNow(quiet) {
-  const p = pack(); if (!p) return;
+async function saveMapNow(quiet, which) {
+  const p = which || pack(); if (!p) return;
   const b = FM.bounds(p); if (!b) return;
   if (!navigator.onLine) { if (!quiet) toast('You need signal to save the map.'); return; }
   const bar = $('#dlBar'); bar.classList.remove('hidden');
@@ -445,14 +452,19 @@ async function makePdf(p) {
 }
 
 /* ---------- loading territories ---------- */
-function installPack(p) {
+function installPack(p, auto) {
   const k = FM.packKey(p);
   const had = !!territories[k];
   p.savedAt = had ? territories[k].savedAt : null;
-  territories[k] = p; current = k; saveAll();
-  toast(`Territory ${FM.packTitle(p)} ${had ? 'updated' : 'added'}.`);
-  startTerritory(); showTab('map');
-  if (navigator.onLine) setTimeout(() => saveMapNow(true), 1500);
+  territories[k] = p;
+  // A territory that arrives on its own opens only if nothing else is open (or it's the one open).
+  const open = !auto || !current || current === k || !territories[current];
+  if (open) current = k;
+  saveAll();
+  toast(auto ? `Territory ${FM.packTitle(p)} ${had ? 'was updated' : 'arrived'} from your territory servant.${open ? '' : ' Find it under More, My territories.'}` : `Territory ${FM.packTitle(p)} ${had ? 'updated' : 'added'}.`, auto ? 6000 : 3200);
+  if (open) { startTerritory(); if (!auto || tab === 'map') showTab('map'); }
+  else if (tab === 'more') renderMore();
+  if (navigator.onLine) setTimeout(() => saveMapNow(true, territories[k]), 1500);
 }
 async function fromHash() {
   const m = location.hash.match(/^#t=(.+)$/); if (!m) return;
@@ -493,13 +505,96 @@ function startTerritory() {
   showTab(tab);
 }
 
+/* ---------- one-tap: territories arrive by themselves, notes go straight to the territory servant ---------- */
+let device = FM.load('fm.device', null);
+const cloudLinked = () => FM.cloudOn() && device && device.registered && device.paired;
+async function ensureDevice() {
+  if (!FM.cloudOn()) return;
+  if (!device) { const k = await FM.keys.make(); device = { code: FM.randomCode(), secret: FM.randomSecret(), pub: k.pub, priv: k.priv, registered: false, paired: false }; FM.save('fm.device', device); }
+  if (!device.registered && navigator.onLine) {
+    for (let i = 0; i < 3 && !device.registered; i++) {
+      try { device.id = await FM.sb.rpc('fm_register', { p_code: device.code.replace('-', ''), p_secret: device.secret, p_pubkey: device.pub }); device.registered = true; }
+      catch (e) { if (/duplicate|unique/i.test(e.message)) device.code = FM.randomCode(); else break; }
+    }
+    FM.save('fm.device', device);
+  }
+  renderLink();
+}
+let syncing = false;
+async function cloudSync() {
+  if (!FM.cloudOn() || syncing || !navigator.onLine) return;
+  syncing = true;
+  try {
+    await ensureDevice();
+    if (!device || !device.registered) return;
+    const st = await FM.sb.rpc('fm_status', { p_id: device.id, p_secret: device.secret });
+    if (!st || !st.known) { device = null; localStorage.removeItem('fm.device'); await ensureDevice(); return; } // removed by the territory servant: start over with a new code
+    const was = device.paired;
+    device.paired = !!st.paired; device.publisher = st.publisher || ''; device.servantPub = st.servant_pubkey || device.servantPub; FM.save('fm.device', device);
+    if (device.paired && !was) toast('Connected to your territory servant.');
+    if (device.paired && device.servantPub) {
+      const key = await FM.keys.shared(device.priv, device.servantPub);
+      const got = FM.load('fm.assigned', {}); // assignment id -> territory key
+      const active = new Set();
+      for (const a of st.assignments || []) {
+        active.add(String(a.id));
+        if (got[a.id]) continue;
+        try { const p = await FM.decodePack(await FM.keys.open(key, a.payload)); got[a.id] = FM.packKey(p); FM.save('fm.assigned', got); installPack(p, true); }
+        catch (e) { /* could not read: the territory servant may need to assign it again */ }
+      }
+      // Territories the territory servant took back are removed from this phone. Your own notes stay.
+      for (const [id, k] of Object.entries(got)) {
+        if (active.has(id)) continue;
+        delete got[id];
+        if (!Object.values(got).includes(k) && territories[k]) {
+          const title = FM.packTitle(territories[k]);
+          delete territories[k]; delete newHouses[k];
+          if (current === k) current = Object.keys(territories)[0] || null;
+          saveAll(); startTerritory();
+          toast(`Territory ${title} was turned in to your territory servant.`, 6000);
+        }
+      }
+      FM.save('fm.assigned', got);
+    }
+    renderLink();
+  } catch (e) { /* no signal or mailbox asleep: try again later */ }
+  finally { syncing = false; }
+}
+async function sendCloud() {
+  const c = changes(); if (!c.length) return;
+  if (!navigator.onLine) return toast('You need signal to send. Try again when you have signal.');
+  const p = pack(), btn = $('#btnSend'); btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const key = await FM.keys.shared(device.priv, device.servantPub);
+    const payload = await FM.keys.seal(key, JSON.stringify({ cols: FM.NWS_COLS, rows: c.map(x => x.row), who: settings.name || device.publisher || '', sent: new Date().toISOString() }));
+    await FM.sb.rpc('fm_send', { p_id: device.id, p_secret: device.secret, p_territory: FM.packKey(p), p_payload: payload });
+    const ls = FM.load('fm.lastSent', {}); const d = new Date(); ls[current] = `${FM.today()} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; FM.save('fm.lastSent', ls);
+    toast('Sent to your territory servant. Thank you!', 4500);
+  } catch (e) { toast('Could not send right now. Try again, or use "Send as a file instead".', 6000); }
+  btn.disabled = false; renderSend();
+}
+function renderLink() {
+  const on = FM.cloudOn();
+  $$('[data-linkcard]').forEach(c => {
+    c.classList.toggle('hidden', !on || (cloudLinked() && c.closest('#welcomeView') && pack()));
+    const body = c.querySelector('[data-linkbody]');
+    if (!device) { body.innerHTML = '<p>Getting your code… (needs signal)</p>'; return; }
+    body.innerHTML = cloudLinked()
+      ? `<p><span class="tag talk">Connected</span>${device.publisher ? ' as <strong>' + esc(device.publisher) + '</strong>' : ''}</p><p>Territories your territory servant assigns appear here by themselves when you have signal. Notes you send go straight to them.</p>`
+      : `<p>Give this code to your territory servant:</p><p style="font-size:40px;font-weight:900;letter-spacing:.08em;margin:6px 0;text-align:center">${esc(device.code)}</p><p class="hint">${device.registered ? 'Waiting for your territory servant to connect this phone…' : 'Needs signal to finish setting up.'}</p>`;
+  });
+}
+
 /* ---------- online / offline ---------- */
 const net = () => $('#offlineTag').classList.toggle('hidden', navigator.onLine);
-addEventListener('online', net); addEventListener('offline', net);
+addEventListener('online', () => { net(); cloudSync(); }); addEventListener('offline', net);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) cloudSync(); });
+setInterval(() => { if (!document.hidden) cloudSync(); }, 60000);
 addEventListener('hashchange', fromHash);
 
 /* ---------- start ---------- */
 FM.registerSW(); FM.askPersist(); net(); renderInstall();
 startTerritory();
 fromHash();
+renderLink(); cloudSync();
 }

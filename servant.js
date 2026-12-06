@@ -116,7 +116,7 @@ function render(doFit) {
 $('#restore').addEventListener('click', () => { const t = T(); if (!t) return; t.removed = []; save(); render(); toast('Removed houses are back.'); });
 
 /* ---------- step 1: territory ---------- */
-$('#terrPick').addEventListener('change', e => { S.current = e.target.value || null; save(); setMode(null); render(true); });
+$('#terrPick').addEventListener('change', e => { S.current = e.target.value || null; save(); setMode(null); render(true); loadHolders(); loadInbox(); });
 $('#tStart').addEventListener('click', () => {
   const cat = $('#tCat').value.trim().toUpperCase(), num = $('#tNum').value.trim();
   if (!cat || !num) return toast('Enter the category and number, like MR and 86.');
@@ -296,11 +296,8 @@ $('#fNws').addEventListener('change', async e => {
 
 /* ---------- notes back from a publisher: apply Do Not Call / No Trespassing to the territory ---------- */
 $('#pickPub').addEventListener('click', () => $('#fPub').click());
-$('#fPub').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
-  const list = FM.csvObjects(await f.text());
-  if (!list.length || !('Street' in list[0])) return toast('That does not look like a notes file from Field Map.', 5000);
-  const all = rows(), key = (n, st) => String(n).trim().toUpperCase() + '|' + core(st).join(' ');
+function applyNoteRows(t, list) {
+  const all = rows(t), key = (n, st) => String(n).trim().toUpperCase() + '|' + core(st).join(' ');
   let dnc = 0, nt = 0, miss = 0; t.marks = t.marks || {};
   for (const x of list) {
     const isD = /do ?not ?call|^dnc$/i.test(x.Status || ''), isT = /trespass/i.test(x.Notes || '');
@@ -309,9 +306,155 @@ $('#fPub').addEventListener('change', async e => {
     if (!r) { miss++; continue; }
     if (isD) { t.marks[r.id] = 'dnc'; dnc++; } else if (r.flag !== 'dnc') { t.marks[r.id] = 'nt'; nt++; }
   }
+  return { dnc, nt, miss };
+}
+$('#fPub').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
+  const list = FM.csvObjects(await f.text());
+  if (!list.length || !('Street' in list[0])) return toast('That does not look like a notes file from Field Map.', 5000);
+  const r = applyNoteRows(t, list);
   save(); render();
-  toast(`${dnc} Do Not Call and ${nt} No Trespassing marks added to ${t.meta.catName} ${t.meta.num}.${miss ? ` ${miss} houses weren't found.` : ''} Also import the file into NW Scheduler.`, 8000);
+  toast(`${r.dnc} Do Not Call and ${r.nt} No Trespassing marks added to ${t.meta.catName} ${t.meta.num}.${r.miss ? ` ${r.miss} houses weren't found.` : ''} Also import the file into NW Scheduler.`, 8000);
 });
+
+/* ---------- one-tap: sign in, connect phones, assign, notes inbox ---------- */
+let session = FM.load('fs.session', null), phones = [];
+const signedIn = () => FM.cloudOn() && session && session.access_token;
+async function token() {
+  if (!session) throw new Error('signed out');
+  if (Date.now() > (session.expires_at || 0) - 60000) {
+    try { const r = await FM.sb.refresh(session.refresh_token); session = { access_token: r.access_token, refresh_token: r.refresh_token, expires_at: Date.now() + r.expires_in * 1000, email: session.email }; FM.save('fs.session', session); }
+    catch (e) { session = null; localStorage.removeItem('fs.session'); renderCloud(); throw e; }
+  }
+  return session.access_token;
+}
+async function ensureServantKey() {
+  if (!S.keys) { S.keys = await FM.keys.make(); save(); }
+  const tk = await token();
+  const cur = await FM.sb.select('servant_key', 'id=eq.1&select=pubkey', tk);
+  if (!cur.length || cur[0].pubkey !== S.keys.pub) await FM.sb.upsert('servant_key', [{ id: 1, pubkey: S.keys.pub }], tk);
+}
+$('#cSignIn').addEventListener('click', async () => {
+  const email = $('#cEmail').value.trim(), pw = $('#cPass').value;
+  if (!email || !pw) return toast('Enter your email and password.');
+  try {
+    const r = await FM.sb.signIn(email, pw);
+    session = { access_token: r.access_token, refresh_token: r.refresh_token, expires_at: Date.now() + r.expires_in * 1000, email };
+    FM.save('fs.session', session); $('#cPass').value = '';
+    await ensureServantKey(); await loadCloud(); toast('Signed in.');
+  } catch (e) { toast(/invalid/i.test(e.message) ? 'Email or password is not right.' : 'Could not sign in: ' + e.message, 6000); }
+});
+$('#cSignOut').addEventListener('click', () => { session = null; localStorage.removeItem('fs.session'); renderCloud(); });
+async function loadCloud() {
+  if (!signedIn()) return renderCloud();
+  try {
+    const tk = await token();
+    phones = await FM.sb.select('devices', 'paired=eq.true&select=id,publisher,pubkey,last_seen&order=publisher', tk);
+    renderCloud(); await loadHolders(); await loadInbox();
+  } catch (e) { renderCloud(); }
+}
+function renderCloud() {
+  const on = FM.cloudOn();
+  $('#cloudBox').classList.toggle('hidden', !on);
+  $('#cloudOut').classList.toggle('hidden', !!signedIn());
+  $('#cloudIn').classList.toggle('hidden', !signedIn());
+  $('#assignBox').classList.toggle('hidden', !signedIn());
+  $('#notesBox').classList.toggle('hidden', !signedIn());
+  if (!signedIn()) return;
+  $('#cWho').textContent = `Signed in as ${session.email}.`;
+  const ago = d => { if (!d) return 'not yet'; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' hr ago' : Math.round(m / 1440) + ' days ago'; };
+  $('#phones').innerHTML = phones.length ? phones.map(p => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0"><span><strong>${esc(p.publisher || 'Unnamed')}</strong><br><span class="hint">Last checked in ${esc(ago(p.last_seen))}</span></span><button class="btn danger" type="button" data-unpair="${esc(p.id)}" style="min-height:40px">Remove</button></div>`).join('') : '<p class="hint">No phones connected yet.</p>';
+  $$('[data-unpair]').forEach(b => b.addEventListener('click', async () => {
+    const ph = phones.find(x => x.id === b.dataset.unpair);
+    if (!confirmIt(`Remove ${ph.publisher}'s phone? Territories assigned to it are taken back. Their own notes stay on their phone.`)) return;
+    try { await FM.sb.remove('devices', 'id=eq.' + ph.id, await token()); await loadCloud(); toast('Phone removed.'); } catch (e) { toast('Could not remove: ' + e.message); }
+  }));
+  $('#aWho').innerHTML = phones.length ? phones.map(p => `<option value="${esc(p.id)}">${esc(p.publisher || 'Unnamed')}</option>`).join('') : '<option value="">Connect a phone first</option>';
+}
+const confirmIt = msg => window.confirm(msg);
+$('#pConnect').addEventListener('click', async () => {
+  const code = $('#pCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), name = $('#pName').value.trim();
+  if (code.length !== 6 || !name) return toast("Enter the phone's 6-character code and the publisher's name.");
+  try {
+    const tk = await token();
+    const found = await FM.sb.select('devices', `code=eq.${code}&select=id,paired`, tk);
+    if (!found.length) return toast("No phone with that code. Check the code, and make sure the publisher's phone has signal.", 6000);
+    await FM.sb.update('devices', 'id=eq.' + found[0].id, { paired: true, publisher: name }, tk);
+    $('#pCode').value = ''; $('#pName').value = '';
+    await loadCloud(); toast(`${name}'s phone is connected. It will show "Connected" within a minute.`, 6000);
+  } catch (e) { toast('Could not connect: ' + e.message, 6000); }
+});
+$('#pCode').addEventListener('input', e => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); e.target.value = v.length > 3 ? v.slice(0, 3) + '-' + v.slice(3) : v; });
+
+$('#aGo').addEventListener('click', async () => {
+  const t = T(), ph = phones.find(p => p.id === $('#aWho').value);
+  if (!t || !rows().length) return toast('Fill in the houses first.');
+  if (!ph) return toast('Connect a phone first.');
+  const btn = $('#aGo'); btn.disabled = true; btn.textContent = 'Assigning…';
+  try {
+    const tk = await token(), k = S.current;
+    const key = await FM.keys.shared(S.keys.priv, ph.pubkey);
+    const payload = await FM.keys.seal(key, await FM.encodePack(buildPack()));
+    // Replace an earlier copy on the same phone, so it updates instead of doubling.
+    await FM.sb.update('assignments', `device_id=eq.${ph.id}&territory=eq.${encodeURIComponent(k)}&returned_at=is.null`, { returned_at: new Date().toISOString() }, tk);
+    await FM.sb.insert('assignments', [{ device_id: ph.id, territory: k, payload }], tk);
+    await loadHolders();
+    toast(`${t.meta.catName} ${t.meta.num} assigned to ${ph.publisher}. It appears on their phone the next time it has signal.`, 7000);
+  } catch (e) { toast('Could not assign: ' + e.message, 6000); }
+  btn.disabled = false; btn.textContent = 'Assign territory';
+});
+async function loadHolders() {
+  const t = T(); if (!signedIn() || !t) { $('#holders').innerHTML = ''; return; }
+  try {
+    const list = await FM.sb.select('assignments', `territory=eq.${encodeURIComponent(S.current)}&returned_at=is.null&select=id,device_id,created_at&order=created_at`, await token());
+    $('#holders').innerHTML = list.length ? '<p class="lbl">Checked out to</p>' + list.map(a => { const p = phones.find(x => x.id === a.device_id); return `<div class="row" style="justify-content:space-between;padding:4px 0"><span>${esc(p ? p.publisher : 'a removed phone')} <span class="hint">since ${esc(new Date(a.created_at).toLocaleDateString())}</span></span><button class="btn" type="button" data-ret="${a.id}" style="min-height:40px">Turn in</button></div>`; }).join('') : '<p class="hint">Not checked out to anyone.</p>';
+    $$('[data-ret]').forEach(b => b.addEventListener('click', async () => {
+      try { await FM.sb.update('assignments', 'id=eq.' + b.dataset.ret, { returned_at: new Date().toISOString() }, await token()); await loadHolders(); toast("Turned in. It's removed from their phone the next time it has signal. Their own notes stay."); } catch (e) { toast('Could not turn in: ' + e.message); }
+    }));
+  } catch (e) { $('#holders').innerHTML = ''; }
+}
+let waiting = [];
+async function loadInbox() {
+  if (!signedIn()) return;
+  try {
+    const all = await FM.sb.select('notes', 'processed_at=is.null&select=id,device_id,territory,payload,created_at&order=created_at', await token());
+    waiting = all;
+    const by = {}; for (const n of all) by[n.territory] = (by[n.territory] || 0) + 1;
+    $('#inbox').innerHTML = all.length ? 'Notes waiting: ' + Object.entries(by).map(([k, c]) => `<strong>${esc(k)}</strong> (${c})`).join(', ') : 'No notes waiting.';
+    const mine = all.filter(n => n.territory === S.current);
+    const names = [...new Set(mine.map(n => (phones.find(p => p.id === n.device_id) || {}).publisher || 'a publisher'))];
+    $('#notesInfo').innerHTML = mine.length ? `<strong>${mine.length}</strong> ${mine.length === 1 ? 'send' : 'sends'} waiting from ${esc(names.join(', '))}.` : 'No notes waiting for this territory.';
+    $('#nDownload').disabled = !mine.length;
+  } catch (e) { $('#notesInfo').textContent = 'Could not check for notes.'; }
+}
+$('#nDownload').addEventListener('click', async () => {
+  const t = T(), mine = waiting.filter(n => n.territory === S.current); if (!t || !mine.length) return;
+  try {
+    const merged = new Map(), extra = new Map(); let cols = FM.NWS_COLS, bad = 0;
+    for (const n of mine) {
+      const ph = phones.find(p => p.id === n.device_id);
+      const dev = ph || (await FM.sb.select('devices', 'id=eq.' + n.device_id + '&select=pubkey', await token()))[0];
+      let body; try { body = JSON.parse(await FM.keys.open(await FM.keys.shared(S.keys.priv, dev.pubkey), n.payload)); } catch (e) { bad++; continue; }
+      cols = body.cols || cols;
+      for (const r of body.rows) {
+        const k = r.TerritoryAddressID || (r.Number + '|' + r.Street).toUpperCase();
+        // Later sends win for status; every publisher's added notes are kept.
+        const prev = merged.get(k);
+        const parts = new Set([...(prev ? String(prev.Notes || '').split(' | ') : []), ...String(r.Notes || '').split(' | ')].filter(Boolean));
+        merged.set(k, Object.assign({}, prev || {}, r, { Notes: [...parts].join(' | ') }));
+      }
+    }
+    const list = [...merged.values()];
+    if (!list.length) return toast(bad ? "Those notes couldn't be read. The publisher may need to send again." : 'Nothing to download.', 6000);
+    FM.shareOrDownload(`${t.meta.cat}-${t.meta.num} notes for NW Scheduler ${FM.isoDay()}.csv`, FM.toCSV(cols, list), 'text/csv', 'Notes for NW Scheduler');
+    const r = applyNoteRows(t, list); save(); render();
+    const tk = await token();
+    await FM.sb.update('notes', 'id=in.(' + mine.map(n => n.id).join(',') + ')', { processed_at: new Date().toISOString() }, tk);
+    await loadInbox();
+    toast(`Saved to Downloads (${list.length} houses). Import it into NW Scheduler.${r.dnc + r.nt ? ` ${r.dnc} Do Not Call and ${r.nt} No Trespassing marked here.` : ''}${bad ? ` ${bad} sends couldn't be read.` : ''}`, 8000);
+  } catch (e) { toast('Could not download the notes: ' + e.message, 6000); }
+});
+setInterval(() => { if (!document.hidden && signedIn()) loadInbox(); }, 120000);
 
 /* ---------- step 5: share ---------- */
 function buildPack() {
@@ -364,7 +507,9 @@ $('#fBackup').addEventListener('change', async e => {
     if (!j.fieldMapBackup || !j.state || !j.state.terr) throw new Error('bad');
     const n = Object.keys(j.state.terr).length;
     // Territories in the backup replace the same territories here; others here are kept.
-    Object.assign(S.terr, j.state.terr); S.current = S.current || j.state.current; save(); render(true);
+    Object.assign(S.terr, j.state.terr); S.current = S.current || j.state.current;
+    if (j.state.keys && (!S.keys || !signedIn())) S.keys = j.state.keys; // your scrambling key, so notes keep opening on this computer
+    save(); render(true);
     toast(`Backup from ${j.saved || 'earlier'} restored (${n} ${n === 1 ? 'territory' : 'territories'}).`, 5000);
   } catch (err) { toast('That file is not a Field Map backup.'); }
 });
@@ -373,4 +518,5 @@ for (const t of Object.values(S.terr)) if ((t.county || []).length && (t.nws || 
 save();
 FM.registerSW(); FM.askPersist();
 render(true);
+renderCloud(); if (signedIn()) loadCloud();
 }

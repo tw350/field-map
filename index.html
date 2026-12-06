@@ -33,6 +33,10 @@
 </div>
 
 <section class="view hidden" id="welcomeView"><div class="pad">
+  <div class="card hidden" data-linkcard>
+    <h3>Connect to your territory servant</h3>
+    <div data-linkbody></div>
+  </div>
   <div class="card">
     <h3>No territory yet</h3>
     <p>Your territory servant sends you a territory link by email or text.</p>
@@ -64,12 +68,17 @@
     <p id="sendSummary"></p>
     <p class="hint">Only Not home, Do not call, No trespassing, notes you wrote for the territory servant, and new houses are sent. Talked, Return visit and Left literature stay on your phone. Your own notes are never sent.</p>
     <button class="btn primary big" id="btnSend" type="button">Send file</button>
-    <p class="hint">You need signal to send. Choose Messages or Mail and send it to your territory servant.</p>
+    <p class="hint" id="sendHint">You need signal to send. Choose Messages or Mail and send it to your territory servant.</p>
+    <button class="btn big hidden" id="btnSendFile" type="button">Send as a file instead</button>
   </div>
   <div id="sendList"></div>
 </div></section>
 
 <section class="view hidden" id="moreView"><div class="pad">
+  <div class="card hidden" data-linkcard>
+    <h3>Connect to your territory servant</h3>
+    <div data-linkbody></div>
+  </div>
   <div class="card">
     <h3>Print this territory</h3>
     <p>Makes a PDF: page 1 is the territory map on a full sheet, then a list of houses with room to write. On a phone, choose <strong>Print</strong> in the menu that opens.</p>
@@ -162,6 +171,7 @@
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/jspdf.umd.min.js" defer></script>
 <script src="common.js"></script>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -308,3 +308,56 @@ FM.cleanStatus = s => FM.NWS_STATUS[s] !== undefined ? FM.NWS_STATUS[s] : s;
 FM.registerSW = () => { if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {}); };
 
 window.FM = FM;
+
+/* ---------- one-tap mailbox (Supabase) ---------- */
+/* Settings come from config.js (project address + publishable key). Both are public by design:
+   the database's own rules decide who can read what. */
+FM.cloudOn = () => !!(FM.SUPABASE_URL && FM.SUPABASE_KEY);
+FM.sb = {
+  headers(token, extra) {
+    const h = Object.assign({ apikey: FM.SUPABASE_KEY, 'Content-Type': 'application/json' }, extra || {});
+    if (token) h.Authorization = 'Bearer ' + token;
+    else if (/^eyJ/.test(FM.SUPABASE_KEY)) h.Authorization = 'Bearer ' + FM.SUPABASE_KEY; // older "anon" keys
+    return h;
+  },
+  async call(path, opts, token) {
+    const r = await fetch(FM.SUPABASE_URL.replace(/\/$/, '') + path, Object.assign({}, opts, { headers: FM.sb.headers(token, opts && opts.headers) }));
+    const text = await r.text(); let body = null; try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+    if (!r.ok) { const err = new Error((body && (body.message || body.msg || body.error_description || body.error)) || ('HTTP ' + r.status)); err.status = r.status; err.body = body; throw err; }
+    return body;
+  },
+  rpc: (name, args, token) => FM.sb.call('/rest/v1/rpc/' + name, { method: 'POST', body: JSON.stringify(args) }, token),
+  signIn: (email, password) => FM.sb.call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  refresh: rt => FM.sb.call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: rt }) }),
+  select: (table, query, token) => FM.sb.call(`/rest/v1/${table}?${query}`, { method: 'GET' }, token),
+  insert: (table, rows, token) => FM.sb.call(`/rest/v1/${table}`, { method: 'POST', body: JSON.stringify(rows), headers: { Prefer: 'return=representation' } }, token),
+  upsert: (table, rows, token) => FM.sb.call(`/rest/v1/${table}`, { method: 'POST', body: JSON.stringify(rows), headers: { Prefer: 'resolution=merge-duplicates,return=representation' } }, token),
+  update: (table, query, patch, token) => FM.sb.call(`/rest/v1/${table}?${query}`, { method: 'PATCH', body: JSON.stringify(patch), headers: { Prefer: 'return=representation' } }, token),
+  remove: (table, query, token) => FM.sb.call(`/rest/v1/${table}?${query}`, { method: 'DELETE' }, token)
+};
+
+/* ---------- scrambling (end-to-end): only the paired phone and the territory servant's page can read ---------- */
+const b64 = buf => { let s = ''; new Uint8Array(buf).forEach(b => s += String.fromCharCode(b)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+FM.keys = {
+  async make() {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+    return { pub: b64(await crypto.subtle.exportKey('raw', kp.publicKey)), priv: await crypto.subtle.exportKey('jwk', kp.privateKey) };
+  },
+  async shared(privJwk, pubB64) {
+    const priv = await crypto.subtle.importKey('jwk', privJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+    const pub = await crypto.subtle.importKey('raw', unb64(pubB64), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, priv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  },
+  async seal(key, text) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text));
+    const out = new Uint8Array(12 + ct.byteLength); out.set(iv); out.set(new Uint8Array(ct), 12); return b64(out);
+  },
+  async open(key, sealed) {
+    const all = unb64(sealed);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, key, all.slice(12)));
+  }
+};
+FM.randomCode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(6)); const c = [...r].map(x => A[x % A.length]).join(''); return c.slice(0, 3) + '-' + c.slice(3); };
+FM.randomSecret = () => [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join('');
