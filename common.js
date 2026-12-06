@@ -123,12 +123,40 @@ FM.addBoundaryLayers = map => {
   if (map.getSource('boundary')) return;
   map.addSource('mask', { type: 'geojson', data: FM.maskGeoJSON(null) });
   map.addSource('boundary', { type: 'geojson', data: FM.boundaryGeoJSON(null) });
-  map.addLayer({ id: 'outside-mask', type: 'fill', source: 'mask', paint: { 'fill-color': '#1f2937', 'fill-opacity': 0.28 } });
-  map.addLayer({ id: 'boundary-halo', type: 'line', source: 'boundary', paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 } });
-  map.addLayer({ id: 'boundary-line', type: 'line', source: 'boundary', paint: { 'line-color': '#1d4ed8', 'line-width': 5 } });
+  // Drawn under the map's street names, so the boundary never hides a name.
+  let before; try { const ls = map.getStyle().layers; let i = ls.length - 1; while (i >= 0 && ls[i].type === 'symbol') i--; before = ls[i + 1] && ls[i + 1].id; } catch (e) {}
+  map.addLayer({ id: 'outside-mask', type: 'fill', source: 'mask', paint: { 'fill-color': '#1f2937', 'fill-opacity': 0.28 } }, before);
+  map.addLayer({ id: 'boundary-halo', type: 'line', source: 'boundary', paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 } }, before);
+  map.addLayer({ id: 'boundary-line', type: 'line', source: 'boundary', paint: { 'line-color': '#1d4ed8', 'line-width': 5 } }, before);
 };
 FM.setBoundary = (map, b) => {
   try { map.getSource('boundary') && map.getSource('boundary').setData(FM.boundaryGeoJSON(b)); map.getSource('mask') && map.getSource('mask').setData(FM.maskGeoJSON(b)); } catch (e) {}
+};
+
+/* ---------- print look: wider streets, bigger names, a light dashed boundary ---------- */
+FM.printLook = map => {
+  const saved = [];
+  const set = (id, kind, prop, val) => { try { const old = kind === 'p' ? map.getPaintProperty(id, prop) : map.getLayoutProperty(id, prop); saved.push([id, kind, prop, old]); kind === 'p' ? map.setPaintProperty(id, prop, val) : map.setLayoutProperty(id, prop, val); } catch (e) {} };
+  const mul = (v, k) => {
+    if (typeof v === 'number') return v * k;
+    if (Array.isArray(v) && /^interpolate/.test(v[0])) { const o = v.slice(); for (let i = 4; i < o.length; i += 2) if (typeof o[i] === 'number') o[i] *= k; return o; }
+    if (v && v.stops) return Object.assign({}, v, { stops: v.stops.map(x => [x[0], typeof x[1] === 'number' ? x[1] * k : x[1]]) });
+    return null;
+  };
+  let layers = []; try { layers = map.getStyle().layers; } catch (e) {}
+  for (const l of layers) {
+    if (l.type === 'line' && /road|street|highway|transportation|tunnel|bridge/i.test(l.id)) {
+      const w = mul(map.getPaintProperty(l.id, 'line-width'), 1.7); if (w != null) set(l.id, 'p', 'line-width', w);
+    }
+    if (l.type === 'symbol' && /road|street|highway|transportation/i.test(l.id)) {
+      const t = mul(map.getLayoutProperty(l.id, 'text-size'), 1.3); if (t != null) set(l.id, 'l', 'text-size', t);
+    }
+  }
+  set('boundary-halo', 'p', 'line-opacity', 0);
+  set('boundary-line', 'p', 'line-width', 3);
+  set('boundary-line', 'p', 'line-dasharray', [3, 1.5]);
+  set('outside-mask', 'p', 'fill-opacity', 0.18);
+  return () => { for (const [id, kind, prop, old] of saved.reverse()) try { kind === 'p' ? map.setPaintProperty(id, prop, old) : map.setLayoutProperty(id, prop, old); } catch (e) {} };
 };
 
 /* ---------- house dots with numbers ---------- */

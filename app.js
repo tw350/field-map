@@ -310,6 +310,8 @@ async function makePdf(p) {
   el.style.bottom = 'auto'; el.style.width = pxW + 'px'; el.style.height = pxH + 'px'; map.resize();
   const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label'];
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
+  const undoLook = FM.printLook(map);
+  const withNums = $('#printNums').checked;
   map.fitBounds(bb, { padding: 40, animate: false, maxZoom: 18 });
   await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 6000); });
   const src = map.getCanvas(), dpr = src.width / src.clientWidth;
@@ -317,13 +319,14 @@ async function makePdf(p) {
   const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
   g.font = `700 ${15 * dpr}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const h of houses()) {
-    if (h.lat == null) continue;
+    if (!withNums || h.lat == null) continue;
     const pt = map.project([h.lon, h.lat]), x = pt.x * dpr, y = pt.y * dpr;
     g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5 * dpr;
     g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill(); g.stroke();
     g.lineWidth = 4 * dpr; g.strokeStyle = '#fff'; g.lineJoin = 'round';
     g.strokeText(h.num, x, y - 12 * dpr); g.fillStyle = '#000'; g.fillText(h.num, x, y - 12 * dpr);
   }
+  undoLook();
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
   el.setAttribute('style', old); map.resize(); fitTerritory(false);
 
