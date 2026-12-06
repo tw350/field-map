@@ -25,13 +25,17 @@ const saveAll = () => {
 };
 
 const pack = () => territories[current] || null;
+/* Opens the phone's own maps app (Apple Maps on iPhone, Google Maps elsewhere) with directions to a spot. */
+const dirUrl = (lat, lon) => /iphone|ipad|ipod|macintosh/i.test(navigator.userAgent) && 'ontouchend' in document
+  ? `https://maps.apple.com/?daddr=${lat},${lon}&dirflg=d`
+  : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
 const houses = () => { const p = pack(); if (!p) return []; return p.addresses.concat((newHouses[current] || []).map(h => Object.assign({ isNew: true, city: '', zip: '', state: '', name: '', type: 'House', status: 'Available', notes: '' }, h))); };
 const nkey = h => `${current}:${h.id}`;
 const noteOf = h => notes[nkey(h)] || null;
 const ensureNote = h => {
   const k = nkey(h);
   if (!notes[k]) notes[k] = { personal: '', shared: '', sharedDate: '', visits: [] };
-  Object.assign(notes[k], { addr: `${h.num} ${h.st}`, name: h.name || '', terr: FM.packTitle(pack()) });
+  Object.assign(notes[k], { addr: `${h.num} ${h.st}`, name: h.name || '', terr: FM.packTitle(pack()), lat: h.lat, lon: h.lon });
   return notes[k];
 };
 const lastResult = h => { const n = noteOf(h); if (n && n.visits.length) return n.visits[n.visits.length - 1].r; return /do ?not ?call|^dnc$/i.test(h.status || '') ? 'dnc' : ''; };
@@ -110,6 +114,8 @@ function openHouse(h) {
   $('#hTitle').textContent = `${h.num} ${h.st}`;
   $('#hWho').textContent = [h.type && h.type !== 'House' ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
   const n = noteOf(h) || { personal: '', shared: '', visits: [] };
+  $('#hDir').classList.toggle('hidden', h.lat == null);
+  if (h.lat != null) $('#hDir').href = dirUrl(h.lat, h.lon);
   $('#hPersonal').value = n.personal || '';
   $('#hShared').value = n.shared || '';
   renderVisits(h);
@@ -204,8 +210,10 @@ function renderNotes() {
   $('#noteList').innerHTML = items.length ? items.map(([k, n]) => {
     const last = n.visits[n.visits.length - 1];
     const here = k.startsWith(current + ':');
-    return `<div class="card"${here ? ` data-k="${esc(k)}" role="button" tabindex="0"` : ''}><h3>${esc(n.addr)}</h3><p class="hint">${esc(n.terr || '')}${n.name ? ' · ' + esc(n.name) : ''}${last ? ` · <span class="tag ${last.r}">${esc(RESULTS[last.r].label)}</span> ${esc(last.d)}` : ''}</p>${n.personal ? `<p>${esc(n.personal)}</p>` : ''}${n.shared ? `<p class="hint">For territory servant: ${esc(n.shared)}</p>` : ''}</div>`;
+    if (n.lat == null && here) { const h = houses().find(x => `${current}:${x.id}` === k); if (h && h.lat != null) { n.lat = h.lat; n.lon = h.lon; } }
+    return `<div class="card"${here ? ` data-k="${esc(k)}" role="button" tabindex="0"` : ''}><h3>${esc(n.addr)}</h3><p class="hint">${esc(n.terr || '')}${n.name ? ' · ' + esc(n.name) : ''}${last ? ` · <span class="tag ${last.r}">${esc(RESULTS[last.r].label)}</span> ${esc(last.d)}` : ''}</p>${n.personal ? `<p>${esc(n.personal)}</p>` : ''}${n.shared ? `<p class="hint">For territory servant: ${esc(n.shared)}</p>` : ''}${n.lat != null ? `<a class="btn" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none;margin-top:6px" href="${esc(dirUrl(n.lat, n.lon))}">Directions</a>` : ''}</div>`;
   }).join('') : '<p class="empty">No notes yet. Tap a house on the map to add one.</p>';
+  $$('#noteList a').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
   $$('#noteList [data-k]').forEach(c => c.addEventListener('click', () => { const id = c.dataset.k.slice(current.length + 1); const h = houses().find(x => String(x.id) === id); if (h) openHouse(h); }));
 }
 $('#noteSearch').addEventListener('input', renderNotes);
