@@ -581,7 +581,7 @@ function renderLink() {
     if (!device) { body.innerHTML = '<p>Getting your code… (needs signal)</p>'; return; }
     body.innerHTML = cloudLinked()
       ? `<p><span class="tag talk">Connected</span>${device.publisher ? ' as <strong>' + esc(device.publisher) + '</strong>' : ''}</p><p>Territories your territory servant assigns appear here by themselves when you have signal. Notes you send go straight to them.</p>`
-      : `<p>Give this code to your territory servant:</p><p style="font-size:40px;font-weight:900;letter-spacing:.08em;margin:6px 0;text-align:center">${esc(device.code)}</p><p class="hint">${device.registered ? 'Waiting for your territory servant to connect this phone…' : 'Needs signal to finish setting up.'}</p>`;
+      : `<p>Give this code to your territory servant:</p><p style="font:900 42px/1.1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;margin:6px 0;text-align:center">${esc(device.code)}</p><p class="hint">${device.registered ? 'Waiting for your territory servant to connect this phone…' : 'Needs signal to finish setting up.'}</p>`;
   });
 }
 

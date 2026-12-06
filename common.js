@@ -359,5 +359,6 @@ FM.keys = {
     return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, key, all.slice(12)));
   }
 };
-FM.randomCode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(6)); const c = [...r].map(x => A[x % A.length]).join(''); return c.slice(0, 3) + '-' + c.slice(3); };
+/* Pairing codes leave out look-alikes: 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B */
+FM.randomCode = () => { const A = 'ACDEFHJKMNPRTUVWXY3479', r = crypto.getRandomValues(new Uint8Array(6)); const c = [...r].map(x => A[x % A.length]).join(''); return c.slice(0, 3) + '-' + c.slice(3); };
 FM.randomSecret = () => [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join('');
