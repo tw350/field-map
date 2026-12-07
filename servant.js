@@ -21,15 +21,25 @@ const T = () => S.terr[S.current] || null;
 const keyOf = (cat, num) => `${String(cat).trim().toUpperCase()}-${String(num).trim()}`;
 
 /* ---------- street matching ---------- */
-const SKIP = new Set('N S E W NE NW SE SW NORTH SOUTH EAST WEST NORTHEAST NORTHWEST SOUTHEAST SOUTHWEST COUNTY CR ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD BOULEVARD WAY PL PLACE HWY HIGHWAY TRL PIKE PKWY TER TERRACE STEET'.split(' '));
-const core = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !SKIP.has(w));
+const SKIP = new Set('N S E W NE NW SE SW NORTH SOUTH EAST WEST NORTHEAST NORTHWEST SOUTHEAST SOUTHWEST COUNTY CR CO STATE SR US USHWY RTE ROUTE OLD ST STREET AVE AV AVENUE RD ROAD CIR CIRCLE LN LANE DR DRIVE CT COURT ALY ALLEY BLVD BOULEVARD WAY PL PLACE HWY HIGHWAY TRL PIKE PKWY TER TERRACE STEET'.split(' '));
+const ALIAS = { SAINT: 'ST', MOUNT: 'MT', FORT: 'FT', FIRST: '1ST', SECOND: '2ND', THIRD: '3RD', FOURTH: '4TH', FIFTH: '5TH', SIXTH: '6TH', SEVENTH: '7TH', EIGHTH: '8TH', NINTH: '9TH', TENTH: '10TH' };
+const core = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).map(w => ALIAS[w] || w).filter(w => w && !SKIP.has(w));
+/* Small spelling slips count as the same word (Gassaway / Gasaway). */
+const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+const sameWord = (a, b) => a === b || (/^\d/.test(a) || /^\d/.test(b) ? parseInt(a) === parseInt(b) && parseInt(a) > 0 : a.length >= 4 && b.length >= 4 && lev(a, b) <= (Math.min(a.length, b.length) >= 7 ? 2 : 1));
+const looseSame = (x, y) => { const a = core(x), b = core(y); if (!a.length || !b.length) return false; const [s1, s2] = a.length <= b.length ? [a, b] : [b, a]; return s1.every(w => s2.some(v => sameWord(w, v))); };
 const subset = (a, b) => a.every(w => b.includes(w));
 function relink(t) {
   t.link = {};
-  const taken = new Set();
+  const taken = new Set(), nwsIds = new Set((t.nws || []).map(n => n.id)), countyIds = new Set((t.county || []).map(c => c.id));
+  // Links you made by hand always win.
+  for (const [cid, nid] of Object.entries(t.manual || {})) if (countyIds.has(cid) && nwsIds.has(nid)) { t.link[cid] = nid; taken.add(cid); }
+  const handN = new Set(Object.values(t.link));
   for (const n of t.nws || []) {
+    if (handN.has(n.id)) continue;
     const num = String(n.num).trim().toUpperCase(), nc = core(n.st);
-    const cands = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && (subset(nc, core(c.st)) || subset(core(c.st), nc)));
+    let cands = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && (subset(nc, core(c.st)) || subset(core(c.st), nc)));
+    if (!cands.length) cands = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && looseSame(n.st, c.st));
     const exact = cands.filter(c => core(c.st).join() === nc.join());
     const plain = l => l.filter(c => String(c.num).toUpperCase() === c.base); // prefer the main address over "#A" units
     const pick = exact.length === 1 ? exact[0] : plain(exact).length === 1 ? plain(exact)[0] : cands.length === 1 ? cands[0] : plain(cands).length === 1 ? plain(cands)[0] : null;
@@ -44,6 +54,16 @@ function relink(t) {
     const num = String(n.num).trim().toUpperCase();
     const near = (t.county || []).filter(c => !taken.has(c.id) && c.base === num && dist(o, [c.lat, c.lon]) < 150);
     if (near.length) { near.sort((a, b) => dist(o, [a.lat, a.lon]) - dist(o, [b.lat, b.lon])); t.link[near[0].id] = n.id; taken.add(near[0].id); linkedN.add(n.id); }
+  }
+  // Last pass: a house number that appears only once in the territory on both sides is the same house.
+  const countN = l => l.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {});
+  const cNum = countN((t.county || []).map(c => c.base)), nNum = countN((t.nws || []).map(n => String(n.num).trim().toUpperCase()));
+  for (const n of t.nws || []) {
+    if (linkedN.has(n.id)) continue;
+    const num = String(n.num).trim().toUpperCase();
+    if (cNum[num] !== 1 || nNum[num] !== 1) continue;
+    const c = (t.county || []).find(c => c.base === num && !taken.has(c.id));
+    if (c) { t.link[c.id] = n.id; taken.add(c.id); linkedN.add(n.id); }
   }
 }
 const dist = (a, b) => { const k = 111320, dx = (a[1] - b[1]) * k * Math.cos(a[0] * Math.PI / 180), dy = (a[0] - b[0]) * k; return Math.sqrt(dx * dx + dy * dy); };
@@ -103,7 +123,7 @@ function render(doFit) {
   const hasB = (t.boundary || []).length > 2;
   $('#getHouses').disabled = !hasB;
   $('#hInfo').innerHTML = !hasB ? 'Draw the boundary first.' : !all.length ? 'No houses yet.' :
-    `<span class="ok">${all.length - unplaced.length} houses on the map.</span>` + (unplaced.length ? (t.county && t.county.length ? ` <span class="warn">${unplaced.length} from NW Scheduler weren't found inside the boundary.</span> Click one, then click its spot on the map, or ignore it if it's outside the territory:` : ' Click "Get houses inside the boundary" to place the rest.') : '');
+    `<span class="ok">${all.length - unplaced.length} houses on the map.</span>` + (unplaced.length ? (t.county && t.county.length ? ` <span class="warn">${unplaced.length} from NW Scheduler weren't matched to a house.</span> Click a name, then click its dot on the map to link them (or an empty spot to place it). Ignore any that are outside the territory:` : ' Click "Get houses inside the boundary" to place the rest.') : '');
   const nRemoved = (t.removed || []).length;
   $('#restore').classList.toggle('hidden', !nRemoved);
   $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
@@ -113,6 +133,13 @@ function render(doFit) {
   if (doFit) fit();
 }
 
+$('#resetHouses').addEventListener('click', () => {
+  const t = T(); if (!t) return;
+  if (!window.confirm(`Clear all houses from ${t.meta.catName} ${t.meta.num}? The boundary, the NW Scheduler link and Do Not Call / No Trespassing marks are kept. Then click "Get houses inside the boundary" to fill it in fresh.`)) return;
+  t.county = []; t.coords = {}; t.removed = []; t.oldCoords = {}; t.link = {}; t.manual = {};
+  save(); render(true);
+  toast('Houses cleared. Click "Get houses inside the boundary" to fill them in again.', 6000);
+});
 $('#restore').addEventListener('click', () => { const t = T(); if (!t) return; t.removed = []; save(); render(); toast('Removed houses are back.'); });
 
 /* ---------- step 1: territory ---------- */
@@ -147,7 +174,7 @@ function setMode(m, text, buttons) {
 }
 function startPlace(id) {
   const r = rows().find(x => x.id === id); if (!r) return; placing = id;
-  setMode('place', `Click ${r.num} ${r.st} on the map.`, [['Cancel', () => { placing = null; setMode(null); render(); }]]);
+  setMode('place', `Click the dot for ${r.num} ${r.st} to link it, or an empty spot to place it there.`, [['Done', () => { placing = null; setMode(null); render(); }], ['Skip', () => { const all = rows().filter(x => x.lat == null), i = all.findIndex(x => x.id === id); placing = null; setMode(null); render(); const nx = all[i + 1]; if (nx) startPlace(nx.id); }]]);
   render();
 }
 $('#drawB').addEventListener('click', () => {
@@ -163,8 +190,17 @@ map.on('click', e => {
   const t = T(); if (!t) return;
   if (mode === 'draw') { t.boundary.push([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); save(); drawBoundary(); }
   else if (mode === 'place' && placing) {
-    t.coords[placing] = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)]; save();
+    const hit = FM.houseAt(map, e.point), target = hit && rows().find(r => r.id === hit);
+    if (target && !target.nwsId && String(target.id).startsWith('c')) {
+      // Clicked a county house: link it to this NW Scheduler address instead of adding a second dot.
+      t.manual = t.manual || {}; t.manual[target.id] = placing; relink(t); save();
+      const n = (t.nws || []).find(x => x.id === placing);
+      toast(`${n ? n.num + ' ' + n.st : 'Address'} linked to the house on the map.`);
+    } else {
+      t.coords[placing] = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)]; save();
+    }
     placing = null; setMode(null); render();
+    const next = rows().find(r => r.lat == null); if (next) startPlace(next.id);
   }
 });
 
