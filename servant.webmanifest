@@ -1,0 +1,24 @@
+{
+  "name": "Territory Servant \u2013 Field Map",
+  "short_name": "Territory Servant",
+  "id": "./servant.html",
+  "start_url": "./servant.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "icon-servant-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-servant-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
