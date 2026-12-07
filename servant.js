@@ -126,6 +126,8 @@ function render(doFit) {
     `<span class="ok">${all.length - unplaced.length} houses on the map.</span>` + (unplaced.length ? (t.county && t.county.length ? ` <span class="warn">${unplaced.length} from NW Scheduler weren't matched to a house.</span> Click a name, then click its dot on the map to link them (or an empty spot to place it). Ignore any that are outside the territory:` : ' Click "Get houses inside the boundary" to place the rest.') : '');
   const nRemoved = (t.removed || []).length;
   $('#restore').classList.toggle('hidden', !nRemoved);
+  $('#dropUnmatched').classList.toggle('hidden', !unplaced.length || !(t.county && t.county.length));
+  $('#dropUnmatched').textContent = `Leave out the ${unplaced.length} unmatched ${unplaced.length === 1 ? 'address' : 'addresses'}`;
   $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
   $$('#unplaced button').forEach(b => b.addEventListener('click', () => startPlace(b.dataset.id)));
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
@@ -133,6 +135,13 @@ function render(doFit) {
   if (doFit) fit();
 }
 
+$('#dropUnmatched').addEventListener('click', () => {
+  const t = T(); if (!t) return;
+  const left = rows().filter(r => r.lat == null);
+  if (!left.length || !window.confirm(`Leave out ${left.length} NW Scheduler ${left.length === 1 ? 'address' : 'addresses'} that didn't match a house inside the boundary? Publishers won't see them. "Bring back removed houses" undoes this.`)) return;
+  t.removed = (t.removed || []).concat(left.map(r => r.id)); save(); render();
+  toast(`${left.length} left out.`);
+});
 $('#resetHouses').addEventListener('click', () => {
   const t = T(); if (!t) return;
   if (!window.confirm(`Clear all houses from ${t.meta.catName} ${t.meta.num}? The boundary, the NW Scheduler link and Do Not Call / No Trespassing marks are kept. Then click "Get houses inside the boundary" to fill it in fresh.`)) return;
