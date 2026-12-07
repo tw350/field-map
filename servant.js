@@ -252,7 +252,8 @@ $('#getHouses').addEventListener('click', async () => {
     let offset = 0, got = [];
     for (;;) {
       const body = new URLSearchParams({ where: '1=1', geometry, geometryType: 'esriGeometryPolygon', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: fields, outSR: '4326', returnGeometry: 'true', f: 'json', resultOffset: String(offset), resultRecordCount: '1000' });
-      const r = await fetch(AP_URL, { method: 'POST', body });
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 45000);
+      let r; try { r = await fetch(AP_URL, { method: 'POST', body, signal: ctl.signal }); } finally { clearTimeout(tm); }
       const j = await r.json();
       if (j.error) throw new Error(j.error.message || 'error');
       got = got.concat(j.features || []);
@@ -270,7 +271,9 @@ $('#getHouses').addEventListener('click', async () => {
     t.county = list; relink(t); save(); render(true);
     toast(`${list.length} houses found inside the boundary.`, 5000);
   } catch (err) {
-    toast('Could not reach the county address records. Check your internet connection and try again.', 6000);
+    toast(navigator.onLine
+      ? "Indiana's address server (gisdata.in.gov) isn't responding right now. This is on the state's end, not yours. Your boundary is saved. Try again later."
+      : 'Your computer is offline. Connect to the internet and try again.', 9000);
   }
   btn.disabled = false; btn.textContent = 'Get houses inside the boundary';
 });
