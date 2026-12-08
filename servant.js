@@ -201,7 +201,7 @@ function setMode(m, text, buttons) {
   $('#modeText').textContent = text || '';
   $('#modeBtns').innerHTML = (buttons || []).map((b, i) => `<button class="btn${i === 0 ? ' primary' : ''}" type="button" data-i="${i}">${esc(b[0])}</button>`).join(' ');
   $$('#modeBtns button').forEach(b => b.addEventListener('click', () => buttons[b.dataset.i][1]()));
-  map.getCanvas().style.cursor = m ? 'crosshair' : '';
+  
   drawBoundary();
 }
 function startPlace(id) {
@@ -242,13 +242,13 @@ function startDrag(e) {
   if (e.points && e.points.length !== 1) return;
   const id = FM.houseAt(map, e.point); if (!id) return;
   e.preventDefault(); dragging = id; drawHouses();
-  map.getCanvas().style.cursor = 'grabbing';
+  
   let moved = false; const start = e.point;
   const move = ev => { if (!moved && Math.hypot(ev.point.x - start.x, ev.point.y - start.y) < 6) return; moved = true; T().coords[dragging] = [+ev.lngLat.lat.toFixed(6), +ev.lngLat.lng.toFixed(6)]; drawHouses(); };
   const up = () => {
     map.off('mousemove', move); map.off('touchmove', move);
     const r = rows().find(x => x.id === dragging); dragging = null; save(); drawHouses();
-    map.getCanvas().style.cursor = '';
+    
     if (r && moved) toast(`${r.num} ${r.st} moved`);
     else if (r) houseMenu(r);
   };
@@ -280,8 +280,6 @@ function houseMenu(r) {
 }
 map.on('mousedown', 'houses-hit', startDrag);
 map.on('touchstart', 'houses-hit', startDrag);
-map.on('mouseenter', 'houses-hit', () => { if (!mode) map.getCanvas().style.cursor = 'grab'; });
-map.on('mouseleave', 'houses-hit', () => { if (!mode && !dragging) map.getCanvas().style.cursor = ''; });
 
 /* ---------- KML boundary ---------- */
 $('#pickKml').addEventListener('click', () => $('#fKml').click());

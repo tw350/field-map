@@ -32,6 +32,8 @@
   .modebar p { margin: 0; flex: 1 1 180px; font-size: 16px; }
   .modebar .btn { min-height: 42px; font-size: 16px; }
   textarea.link { min-height: 70px; font-size: 13px; }
+  /* Keep the system's own arrow on the map, so Windows' inverting pointer and other pointer settings still work. */
+  #smap .maplibregl-canvas-container, #smap .maplibregl-canvas, #smap .maplibregl-canvas-container.maplibregl-interactive, #smap .maplibregl-canvas-container.maplibregl-interactive:active { cursor: default !important; }
   @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; grid-template-rows: 48vh auto; position: static; margin-top: calc(var(--safe-t) + 60px); } #smap { height: 48vh; order: -1; } .panel { border: 0; overflow: visible; } }
 </style>
 </head>
@@ -149,7 +151,7 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 24</p>
+    <p class="hint">Field Map version 25</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>
