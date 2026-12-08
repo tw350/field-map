@@ -67,6 +67,19 @@ function relink(t) {
   }
 }
 const dist = (a, b) => { const k = 111320, dx = (a[1] - b[1]) * k * Math.cos(a[0] * Math.PI / 180), dy = (a[0] - b[0]) * k; return Math.sqrt(dx * dx + dy * dy); };
+/* NW Scheduler addresses with no match, and an unmatched county house with the same number in this territory. */
+function maybePairs(t = T()) {
+  if (!t) return [];
+  const linkedC = new Set(Object.keys(t.link || {})), linkedN = new Set(Object.values(t.link || {})), no = t.notSame || {};
+  const gone = new Set(t.removed || []), out = [], usedC = new Set();
+  for (const n of t.nws || []) {
+    if (linkedN.has(n.id) || gone.has(n.id)) continue;
+    const num = String(n.num).trim().toUpperCase();
+    const c = (t.county || []).find(c => c.base === num && !linkedC.has(c.id) && !usedC.has(c.id) && !gone.has(c.id) && !(no[n.id] || []).includes(c.id));
+    if (c) { out.push({ n, c }); usedC.add(c.id); }
+  }
+  return out;
+}
 /* All houses of the territory: county houses (with their NW Scheduler record when linked) plus NW Scheduler addresses the county list lacks. */
 function rows(t = T()) {
   if (!t) return [];
@@ -130,6 +143,11 @@ function render(doFit) {
   $('#dropUnmatched').textContent = `Leave out the ${unplaced.length} unmatched ${unplaced.length === 1 ? 'address' : 'addresses'}`;
   $('#unplaced').innerHTML = unplaced.map(r => `<button class="btn${placing === r.id ? ' on' : ''}" type="button" data-id="${esc(r.id)}">${esc(r.num)} ${esc(r.st)}</button>`).join('');
   $$('#unplaced button').forEach(b => b.addEventListener('click', () => startPlace(b.dataset.id)));
+  const mp = maybePairs(t);
+  $('#maybeBox').classList.toggle('hidden', !mp.length);
+  $('#maybeList').innerHTML = mp.map((x, i) => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div><strong>${esc(x.n.num)} ${esc(x.n.st)}</strong> <span class="hint">NW Scheduler</span></div><div><strong>${esc(x.c.num)} ${esc(x.c.st)}</strong> <span class="hint">county 911</span></div><button class="btn" type="button" data-same="${i}" style="min-height:40px">Same house</button> <button class="btn" type="button" data-diff="${i}" style="min-height:40px">Different</button></div>`).join('');
+  $$('[data-same]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.same]; t.manual = t.manual || {}; t.manual[x.c.id] = x.n.id; relink(t); save(); render(); }));
+  $$('[data-diff]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.diff]; t.notSame = t.notSame || {}; (t.notSame[x.n.id] = t.notSame[x.n.id] || []).push(x.c.id); save(); render(); }));
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
   $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
   if (doFit) fit();
@@ -142,10 +160,15 @@ $('#dropUnmatched').addEventListener('click', () => {
   t.removed = (t.removed || []).concat(left.map(r => r.id)); save(); render();
   toast(`${left.length} left out.`);
 });
+$('#maybeAll').addEventListener('click', () => {
+  const t = T(), mp = maybePairs(t); if (!mp.length) return;
+  t.manual = t.manual || {}; for (const x of mp) t.manual[x.c.id] = x.n.id;
+  relink(t); save(); render(); toast(`${mp.length} linked as the same house.`);
+});
 $('#resetHouses').addEventListener('click', () => {
   const t = T(); if (!t) return;
   if (!window.confirm(`Clear all houses from ${t.meta.catName} ${t.meta.num}? The boundary, the NW Scheduler link and Do Not Call / No Trespassing marks are kept. Then click "Get houses inside the boundary" to fill it in fresh.`)) return;
-  t.county = []; t.coords = {}; t.removed = []; t.oldCoords = {}; t.link = {}; t.manual = {};
+  t.county = []; t.coords = {}; t.removed = []; t.oldCoords = {}; t.link = {}; t.manual = {}; t.notSame = {};
   save(); render(true);
   toast('Houses cleared. Click "Get houses inside the boundary" to fill them in again.', 6000);
 });
@@ -531,6 +554,9 @@ $('#saveFile').addEventListener('click', () => { if (!T() || !rows().length) ret
 $('#mkPins').addEventListener('click', () => {
   const t = T(); if (!t) return;
   const addMissing = $('#addMissing').checked, official = $('#official').checked;
+  if (addMissing && (t.nws || []).length === 0 && !window.confirm("This territory isn't linked to NW Scheduler yet (step 4). If NW Scheduler already has addresses for it, adding houses now can make duplicates. Add them anyway?")) return;
+  const mp = maybePairs(t);
+  if (addMissing && mp.length && !window.confirm(`${mp.length} possible matches in step 4 haven't been checked (same house number, different street name). Adding houses now may duplicate them. Add anyway?`)) return;
   const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
   const out = rows().filter(r => r.lat != null && (r.nwsId || addMissing)).map(r => ({
     TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,

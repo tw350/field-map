@@ -241,8 +241,10 @@ function changes() {
     const n = noteOf(h), v = n ? n.visits : [];
     const sent = v.filter(x => RESULTS[x.r] && RESULTS[x.r].send && RESULTS[x.r].status);
     const last = sent[sent.length - 1];
-    const status = last ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
-    const statusChanged = last && status !== FM.cleanStatus(h.status || '');
+    // A house marked Do Not Call by the territory always goes back as Do Not Call, whatever was tapped.
+    const terrDnc = (h.flag || FM.flagOf(h)) === 'dnc';
+    const status = terrDnc ? 'Do Not Call' : last ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
+    const statusChanged = !terrDnc && last && status !== FM.cleanStatus(h.status || '');
     const nt = (h.flag || FM.flagOf(h)) === 'nt' ? null : v.find(x => x.r === 'nt');
     if (!h.isNew && !statusChanged && !nt && !(n && n.shared)) continue;
     const adds = [];

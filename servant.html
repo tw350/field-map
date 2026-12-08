@@ -99,6 +99,11 @@
       <p>Choose this territory's address export from NW Scheduler. Then publishers' notes go back onto the right addresses when you import them.</p>
       <button class="btn" type="button" id="pickNws">Choose NW Scheduler file</button>
       <p id="nwsInfo"></p>
+      <div id="maybeBox" class="hidden" style="border-top:2px solid var(--line);margin-top:10px;padding-top:8px">
+        <p><strong>Possible matches to check</strong><br><span class="hint">Same house number, different street name. Is it the same house?</span></p>
+        <button class="btn primary" type="button" id="maybeAll">Link all as same house</button>
+        <div id="maybeList"></div>
+      </div>
     </section>
 
     <section class="step" id="s5">
@@ -144,7 +149,7 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 22</p>
+    <p class="hint">Field Map version 24</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>
