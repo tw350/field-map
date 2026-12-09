@@ -541,6 +541,8 @@ function cleanName(raw) {
        .replace(/^the\s+/i, '').replace(/\s{2,}/g, ' ').replace(/[ ,&]+$/, '').trim();
   return n;
 }
+// Same owner even when the county spells it differently ("Miles, Walter E Jr." / "Miles, Walter Jr").
+const ownerKey = nm => { const [last, rest = ''] = nm.toUpperCase().replace(/[.']/g, '').split(','); return last.trim() + '|' + (rest.trim().split(/\s+/)[0] || ''); };
 const splitAddr = a => { const m = String(a || '').trim().replace(/\s+/g, ' ').match(/^(\d+[A-Z]?)((?: \d+)*) (.+)$/i); return m ? { nums: [m[1], ...m[2].split(' ').filter(Boolean)], st: m[3] } : null; };
 $('#pickOwners').addEventListener('click', () => { if (!T()) return; if (!(T().county || []).length && !(T().nws || []).length) return toast('Fill in the houses first.'); $('#fOwners').click(); });
 $('#fOwners').addEventListener('change', async e => {
@@ -562,16 +564,16 @@ $('#fOwners').addEventListener('change', async e => {
                               || all.find(r => r.cnum && String(r.cnum).toUpperCase() === String(num).toUpperCase() && looseSame(r.cst, st));
   // Owners of two or more houses are likely landlords (used when the file has no mailing address).
   const houseCount = {};
-  for (const r of body) { const a = splitAddr(r[iProp]); const nm = cleanName(r[iName]).toUpperCase(); if (a && nm) for (const n of a.nums) (houseCount[nm] = houseCount[nm] || new Set()).add(n + '|' + core(a.st).join(' ')); }
+  for (const r of body) { const a = splitAddr(r[iProp]); const nm = ownerKey(cleanName(r[iName])); if (a && cleanName(r[iName])) for (const n of a.nums) (houseCount[nm] = houseCount[nm] || new Set()).add(n + '|' + core(a.st).join(' ')); }
   const names = {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0;
   for (const r of body) {
     const a = splitAddr(r[iProp]); if (!a) continue;
     const raw = String(r[iName] || ''), nm = cleanName(raw);
     for (const num of a.nums) {
       const h = findHouse(num, a.st); if (!h) { nohouse++; continue; }
-      if (!nm || ENTITY.test(raw)) { biz++; continue; }
+      if (!nm || ENTITY.test(nm)) { biz++; continue; }
       if (iMail >= 0) { const m = splitAddr(r[iMail]); if (!m || !m.nums.includes(num) || !looseSame(m.st, a.st)) { renter++; continue; } }
-      else if ((houseCount[nm.toUpperCase()] || new Set()).size > 1) { multi++; continue; }
+      else if ((houseCount[ownerKey(nm)] || new Set()).size > 1) { multi++; continue; }
       if (!names[h.id]) { names[h.id] = nm; filled++; }
     }
   }
