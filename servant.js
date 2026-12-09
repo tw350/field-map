@@ -148,6 +148,9 @@ function render(doFit) {
   $('#maybeList').innerHTML = mp.map((x, i) => `<div style="border-bottom:1px solid var(--line);padding:8px 0"><div><strong>${esc(x.n.num)} ${esc(x.n.st)}</strong> <span class="hint">NW Scheduler</span></div><div><strong>${esc(x.c.num)} ${esc(x.c.st)}</strong> <span class="hint">county 911</span></div><button class="btn" type="button" data-same="${i}" style="min-height:40px">Same house</button> <button class="btn" type="button" data-diff="${i}" style="min-height:40px">Different</button></div>`).join('');
   $$('[data-same]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.same]; t.manual = t.manual || {}; t.manual[x.c.id] = x.n.id; relink(t); save(); render(); }));
   $$('[data-diff]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.diff]; t.notSame = t.notSame || {}; (t.notSame[x.n.id] = t.notSame[x.n.id] || []).push(x.c.id); save(); render(); }));
+  const nn = Object.keys(t.names || {}).length;
+  $('#namesRow').classList.toggle('hidden', !nn);
+  if (!nn && !t.namesFrom) $('#ownerInfo').textContent = ''; else if (!$('#ownerInfo').textContent) $('#ownerInfo').innerHTML = `<span class="ok">${nn} owner names loaded.</span>`;
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
   $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
   if (doFit) fit();
@@ -359,7 +362,7 @@ $('#fNws').addEventListener('change', async e => {
   }
   const r0 = mine[0];
   Object.assign(t.meta, { tid: r0.TerritoryID || t.meta.tid, catName: r0.Category || t.meta.catName });
-  t.nws = mine.map(r => ({ id: r.TerritoryAddressID, num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, type: r.Type || 'House', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' }));
+  t.nws = mine.map(r => ({ id: r.TerritoryAddressID, name: r.Name || '', num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, type: r.Type || 'House', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' }));
   relink(t); save(); render(true);
 });
 
@@ -524,6 +527,94 @@ $('#nDownload').addEventListener('click', async () => {
   } catch (e) { toast('Could not download the notes: ' + e.message, 6000); }
 });
 setInterval(() => { if (!document.hidden && signedIn()) loadInbox(); }, 120000);
+
+/* ---------- owner names from the county's property export ---------- */
+const ENTITY = /\b(LLC|L\.L\.C|INC|CORP|CORPORATION|COMPANY|CO\b|HOLDINGS|PROPERTIES|PROPERTY|RENTALS?|INVESTMENTS?|ENTERPRISES|PARTNERS|PARTNERSHIP|LP|LLP|BANK|CHURCH|MINISTRIES|ASSOCIATION|HABITAT|HOUSING|AUTHORITY|COUNTY|CITY|TOWN|STATE OF|SCHOOL|ESTATE OF|HEIRS|BROTHERS|FARMS?|LAND)\b/i;
+function cleanName(raw) {
+  let n = String(raw || '').trim();
+  if (!n || /owner information is missing|^null$/i.test(n)) return '';
+  // County files without commas: "Last  First   Second Person" (2 spaces after the last name, 3 between people).
+  if (!n.includes(',') && /\S {2}\S/.test(n)) { const ppl = n.split(/ {3,}/); const [last, ...first] = ppl[0].split(/ {2,}/); n = `${last}, ${first.join(' ')}${ppl.length > 1 ? ' & ' + ppl.slice(1).join(' & ') : ''}`; }
+  n = n.replace(/\s*\((h&wf|jtrs|jtfrs|jtwros|l\/e)\)/ig, '')
+       .replace(/\s+(co[- ]?)?trustees?\b.*$/i, '').replace(/\s+(the\s+)?(revocable|irrevocable|amended|rev|irrev)\b.*$/i, '')
+       .replace(/\s+(living|liv)\s+(trust|tr)\b.*$/i, '').replace(/\s+(trust|tr)$/i, '').replace(/\s+(etals?|et al|l\/e.*|and ca.*)$/i, '')
+       .replace(/^the\s+/i, '').replace(/\s{2,}/g, ' ').replace(/[ ,&]+$/, '').trim();
+  return n;
+}
+const splitAddr = a => { const m = String(a || '').trim().replace(/\s+/g, ' ').match(/^(\d+[A-Z]?)((?: \d+)*) (.+)$/i); return m ? { nums: [m[1], ...m[2].split(' ').filter(Boolean)], st: m[3] } : null; };
+$('#pickOwners').addEventListener('click', () => { if (!T()) return; if (!(T().county || []).length && !(T().nws || []).length) return toast('Fill in the houses first.'); $('#fOwners').click(); });
+$('#fOwners').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
+  let table;
+  try { table = /\.xlsx$/i.test(f.name) ? await FM.readXlsx(f) : FM.parseCSV(await f.text()); }
+  catch (err) { return toast("That file couldn't be read. Use the Excel or CSV file downloaded from the county site.", 6000); }
+  table = table.filter(r => r.some(c => String(c).trim()));
+  if (!table.length) return toast('That file is empty.');
+  // Find the columns (with or without a header row).
+  const head = table[0].map(h => String(h).toLowerCase());
+  const has = re => head.findIndex(h => re.test(h));
+  let iName = has(/owner name|^owner$|^name$|owner_name|deeded owner/), iProp = has(/property (street|address)|site address|prop.*addr|location address|parcel address|situs/), iMail = has(/mail|owner (street|address)|owner_addr/);
+  let body = table;
+  if (iName >= 0 && (iProp >= 0 || iMail >= 0)) body = table.slice(1);
+  else { iName = 0; iProp = 1; iMail = -1; } // no header: name, address, city
+  const all = rows(t), key = (n, st) => String(n).toUpperCase() + '|' + core(st).join(' ');
+  const findHouse = (num, st) => all.find(r => String(r.num).toUpperCase() === String(num).toUpperCase() && (key(r.num, r.st) === key(num, st) || looseSame(r.st, st)))
+                              || all.find(r => r.cnum && String(r.cnum).toUpperCase() === String(num).toUpperCase() && looseSame(r.cst, st));
+  // Owners of two or more houses are likely landlords (used when the file has no mailing address).
+  const houseCount = {};
+  for (const r of body) { const a = splitAddr(r[iProp]); const nm = cleanName(r[iName]).toUpperCase(); if (a && nm) for (const n of a.nums) (houseCount[nm] = houseCount[nm] || new Set()).add(n + '|' + core(a.st).join(' ')); }
+  const names = {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0;
+  for (const r of body) {
+    const a = splitAddr(r[iProp]); if (!a) continue;
+    const raw = String(r[iName] || ''), nm = cleanName(raw);
+    for (const num of a.nums) {
+      const h = findHouse(num, a.st); if (!h) { nohouse++; continue; }
+      if (!nm || ENTITY.test(raw)) { biz++; continue; }
+      if (iMail >= 0) { const m = splitAddr(r[iMail]); if (!m || !m.nums.includes(num) || !looseSame(m.st, a.st)) { renter++; continue; } }
+      else if ((houseCount[nm.toUpperCase()] || new Set()).size > 1) { multi++; continue; }
+      if (!names[h.id]) { names[h.id] = nm; filled++; }
+    }
+  }
+  t.names = names; t.namesFrom = iMail >= 0 ? 'mailing' : 'property'; save();
+  $('#namesRow').classList.remove('hidden');
+  $('#ownerInfo').innerHTML = `<span class="ok">${filled} owner names matched</span> of ${all.length} houses. Left blank: ${biz} businesses or missing names${iMail >= 0 ? `, ${renter} owners who live elsewhere` : `, ${multi} owners of several houses (likely landlords)`}${nohouse ? `; ${nohouse} parcels not in this territory` : ''}.${iMail < 0 ? ' This file has no mailing address, so the app can\'t confirm who lives there. If the county site offers a mailing address column, include it for better results.' : ''}`;
+  render();
+});
+
+function letterRows(t) {
+  const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
+  return rows(t).map(r => ({ num: r.num, st: r.st, city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+    .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
+}
+$('#letterXls').addEventListener('click', () => {
+  const t = T(); if (!t) return;
+  const csv = FM.toCSV(['Number', 'Street', 'City State Zip', 'Name', 'Note'], letterRows(t).map(r => ({ Number: r.num, Street: r.st, 'City State Zip': r.city, Name: r.name, Note: r.note })));
+  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.csv`.trim(), csv, 'text/csv', 'Letter list');
+});
+$('#letterPdf').addEventListener('click', () => {
+  const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
+  const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 40, list = letterRows(t);
+  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim();
+  const col = [M, M + 175, M + 285, W - M - 80], head = y => {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(title + '  -  Letter writing', M, y);
+    doc.setFontSize(10); y += 22; ['Address', 'City', 'Name', 'Note'].forEach((h, i) => doc.text(h, col[i], y));
+    doc.setLineWidth(0.8); doc.line(M, y + 5, W - M, y + 5); doc.setFont('helvetica', 'normal'); return y + 20;
+  };
+  let y = head(M + 10), shown = 0;
+  for (const r of list) {
+    if (y > H - M) { doc.addPage(); y = head(M + 10); }
+    doc.setFontSize(11); doc.setTextColor(0);
+    const nm = doc.splitTextToSize(r.name, col[3] - col[2] - 8).slice(0, 2), extra = (nm.length - 1) * 13;
+    if (y + extra > H - M) { doc.addPage(); y = head(M + 10); }
+    doc.text(doc.splitTextToSize(`${r.num} ${r.st}`, 170)[0], col[0], y);
+    doc.text(doc.splitTextToSize(r.city, 105)[0], col[1], y);
+    doc.text(nm, col[2], y);
+    if (r.note) { doc.setTextColor(190, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(r.note, col[3], y); doc.setFont('helvetica', 'normal'); }
+    y += extra; doc.setDrawColor(215); doc.setLineWidth(0.4); doc.line(M, y + 6, W - M, y + 6); y += 19; if (r.name) shown++;
+  }
+  doc.setTextColor(110); doc.setFontSize(9); doc.text(`${list.length} addresses, ${shown} with owner names. Blank names: renter, landlord, business or no match.`, M, H - 20);
+  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.pdf`.trim(), doc.output('blob'), 'application/pdf', 'Letter list');
+});
 
 /* ---------- step 5: share ---------- */
 function buildPack() {

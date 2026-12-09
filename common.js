@@ -362,3 +362,34 @@ FM.keys = {
 /* Pairing codes leave out look-alikes: 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B */
 FM.randomCode = () => { const A = 'ACDEFHJKMNPRTUVWXY3479', r = crypto.getRandomValues(new Uint8Array(6)); const c = [...r].map(x => A[x % A.length]).join(''); return c.slice(0, 3) + '-' + c.slice(3); };
 FM.randomSecret = () => [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join('');
+
+/* ---------- read an Excel (.xlsx) file's first sheet, without any library ---------- */
+FM.readXlsx = async file => {
+  const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer);
+  let eocd = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('not an Excel file');
+  const count = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true); const files = {};
+  for (let k = 0; k < count; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    files[new TextDecoder().decode(buf.slice(p + 46, p + 46 + nlen))] = { method, csize, off }; p += 46 + nlen + xlen + clen;
+  }
+  const read = async name => {
+    const f = files[name]; if (!f) return null;
+    const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), data = buf.slice(start, start + f.csize);
+    const raw = f.method === 0 ? data : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    return new DOMParser().parseFromString(new TextDecoder().decode(raw), 'application/xml');
+  };
+  const ssDoc = await read('xl/sharedStrings.xml');
+  const ss = ssDoc ? [...ssDoc.getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
+  const sheetName = Object.keys(files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+  const sh = await read(sheetName); if (!sh) throw new Error('no sheet');
+  const col = r => { let n = 0; for (const ch of r.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  return [...sh.getElementsByTagName('row')].map(row => {
+    const out = [];
+    for (const c of row.getElementsByTagName('c')) {
+      const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0];
+      out[col(c.getAttribute('r') || 'A1')] = t === 's' ? (ss[+(v && v.textContent)] || '') : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : (v ? v.textContent : '');
+    }
+    return Array.from(out, x => x == null ? '' : String(x));
+  });
+};
