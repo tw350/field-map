@@ -583,14 +583,27 @@ $('#fOwners').addEventListener('change', async e => {
   render();
 });
 
+// "Clark, Gary W Jr & Clark, Kimberly D" -> ["Gary W Jr & Kimberly D", "Clark"]; "Dyal, Deborah & Tolbert, Jesse" -> ["Deborah & Jesse Tolbert", "Dyal"]
+function splitName(n) {
+  n = String(n || '').trim(); if (!n) return ['', ''];
+  const i = n.indexOf(',');
+  if (i < 0) { const w = n.split(/\s+/); return w.length > 1 && !ENTITY.test(n) ? [w.slice(0, -1).join(' '), w[w.length - 1]] : ['', n]; }
+  const last = n.slice(0, i).trim();
+  const first = n.slice(i + 1).split(/\s*&\s*/).map(part => {
+    const c = part.indexOf(','); if (c < 0) return part.trim();
+    const l2 = part.slice(0, c).trim(), f2 = part.slice(c + 1).trim();
+    return l2.toUpperCase() === last.toUpperCase() ? f2 : (f2 ? f2 + ' ' + l2 : l2);
+  }).filter(Boolean).join(' & ');
+  return [first.replace(/\s*,\s*$/, ''), last];
+}
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
-  return rows(t).map(r => ({ num: r.num, st: r.st, city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+  return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
 $('#letterXls').addEventListener('click', () => {
   const t = T(); if (!t) return;
-  const csv = FM.toCSV(['Number', 'Street', 'City State Zip', 'Name', 'Note'], letterRows(t).map(r => ({ Number: r.num, Street: r.st, 'City State Zip': r.city, Name: r.name, Note: r.note })));
+  const csv = FM.toCSV(['First name', 'Last name', 'House number', 'Street', 'Town', 'State', 'Zip', 'Note'], letterRows(t).map(r => { const [first, last] = splitName(r.name); return { 'First name': first, 'Last name': last, 'House number': r.num, Street: r.st, Town: r.town, State: r.state, Zip: r.zip, Note: r.note }; }));
   FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.csv`.trim(), csv, 'text/csv', 'Letter list');
 });
 $('#letterPdf').addEventListener('click', () => {
