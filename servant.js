@@ -27,7 +27,7 @@ const core = s => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').spli
 /* Small spelling slips count as the same word (Gassaway / Gasaway). */
 const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
 const sameWord = (a, b) => a === b || (/^\d/.test(a) || /^\d/.test(b) ? parseInt(a) === parseInt(b) && parseInt(a) > 0 : a.length >= 4 && b.length >= 4 && lev(a, b) <= (Math.min(a.length, b.length) >= 7 ? 2 : 1));
-const looseSame = (x, y) => { const a = core(x), b = core(y); if (!a.length || !b.length) return false; const [s1, s2] = a.length <= b.length ? [a, b] : [b, a]; return s1.every(w => s2.some(v => sameWord(w, v))); };
+const looseSame = (x, y) => { const a = core(x), b = core(y); if (!a.length || !b.length) return false; if (a.length !== b.length && sameWord(a.join(''), b.join(''))) return true; const [s1, s2] = a.length <= b.length ? [a, b] : [b, a]; return s1.every(w => s2.some(v => sameWord(w, v))); };
 const subset = (a, b) => a.every(w => b.includes(w));
 function relink(t) {
   t.link = {};
@@ -556,31 +556,58 @@ $('#fOwners').addEventListener('change', async e => {
   // Find the columns (with or without a header row).
   const head = table[0].map(h => String(h).toLowerCase());
   const has = re => head.findIndex(h => re.test(h));
-  let iName = has(/owner name|^owner$|^name$|owner_name|deeded owner/), iProp = has(/property (street|address)|site address|prop.*addr|location address|parcel address|situs/), iMail = has(/mail|owner (street|address)|owner_addr/);
+  let iName = has(/owner name|^owner$|^name$|owner_name|deeded owner/), iProp = has(/property (street|address)|site address|prop.*addr|location address|parcel address|situs/), iMail = has(/mail|owner (street|address)|owner_addr/), iPCity = has(/property city|site city|situs city|location city/), iMCity = has(/owner city|mail.*city/);
   let body = table;
   if (iName >= 0 && (iProp >= 0 || iMail >= 0)) body = table.slice(1);
-  else { iName = 0; iProp = 1; iMail = -1; } // no header: name, address, city
+  else { iName = 0; iProp = 1; iMail = -1; iPCity = 2; iMCity = -1; } // no header: name, address, city
   const all = rows(t), key = (n, st) => String(n).toUpperCase() + '|' + core(st).join(' ');
   const findHouse = (num, st) => all.find(r => String(r.num).toUpperCase() === String(num).toUpperCase() && (key(r.num, r.st) === key(num, st) || looseSame(r.st, st)))
-                              || all.find(r => r.cnum && String(r.cnum).toUpperCase() === String(num).toUpperCase() && looseSame(r.cst, st));
+                              || all.find(r => r.cnum && String(r.cnum).toUpperCase() === String(num).toUpperCase() && looseSame(r.cst, st))
+                              || numOnly(num);
+  // Country roads often go by two names (Williams Rd / State Road 450). A house number of 3+ digits that appears
+  // only once in this territory and only once in the county file is taken as the same house.
+  const fileNums = {};
+  for (const r of body) { const a = splitAddr(r[iProp]); if (a) for (const n of a.nums) { const k = String(n).toUpperCase(); (fileNums[k] = fileNums[k] || new Set()).add(core(a.st).join('')); } }
+  const terrNums = {}; for (const r of all) { const k = String(r.num).toUpperCase(); terrNums[k] = (terrNums[k] || 0) + 1; }
+  let byNum = 0;
+  function numOnly(num) { const k = String(num).toUpperCase(); if (!/^\d{3,}/.test(k) || terrNums[k] !== 1 || (fileNums[k] || new Set()).size !== 1) return null; const h = all.find(r => String(r.num).toUpperCase() === k); if (h) byNum++; return h; }
+  const town = v => String(v || '').toUpperCase().replace(/\s+IN\b.*$/, '').replace(/[^A-Z]/g, '');
   // Owners of two or more houses are likely landlords (used when the file has no mailing address).
   const houseCount = {};
   for (const r of body) { const a = splitAddr(r[iProp]); const nm = ownerKey(cleanName(r[iName])); if (a && cleanName(r[iName])) for (const n of a.nums) (houseCount[nm] = houseCount[nm] || new Set()).add(n + '|' + core(a.st).join(' ')); }
-  const names = {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0;
+  const names = {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0, boxed = 0;
   for (const r of body) {
     const a = splitAddr(r[iProp]); if (!a) continue;
     const raw = String(r[iName] || ''), nm = cleanName(raw);
     for (const num of a.nums) {
       const h = findHouse(num, a.st); if (!h) { nohouse++; continue; }
       if (!nm || ENTITY.test(nm)) { biz++; continue; }
-      if (iMail >= 0) { const m = splitAddr(r[iMail]); if (!m || !m.nums.includes(num) || !looseSame(m.st, a.st)) { renter++; continue; } }
+      if (iMail >= 0) {
+        const mailRaw = String(r[iMail] || ''), m = splitAddr(mailRaw);
+        // A post office box in the same town counts as living there, unless the owner has several houses.
+        const box = /\b(P\.? ?O\.?|POST OFFICE)?\s*BOX\b|^RR\b|^R ?R \d/i.test(mailRaw) && iPCity >= 0 && iMCity >= 0 && town(r[iPCity]) && sameWord(town(r[iPCity]), town(r[iMCity])) && (houseCount[ownerKey(nm)] || new Set()).size <= 1;
+        if (box) boxed++;
+        else if (!m || !m.nums.includes(num) || !looseSame(m.st, a.st)) { renter++; continue; }
+      }
       else if ((houseCount[ownerKey(nm)] || new Set()).size > 1) { multi++; continue; }
       if (!names[h.id]) { names[h.id] = nm; filled++; }
     }
   }
+  // Someone whose mailing address is a house in this territory lives there, even if that house's parcel
+  // has no number in the county file (Richardson owns lots on Chase Riffle and gets mail at 181).
+  let viaMail = 0;
+  if (iMail >= 0) for (const r of body) {
+    const raw = String(r[iName] || ''), nm = cleanName(raw), m = splitAddr(r[iMail]);
+    if (!nm || ENTITY.test(nm) || !m) continue;
+    if (iMCity >= 0 && iPCity >= 0 && town(r[iMCity]) && town(r[iPCity]) && !sameWord(town(r[iMCity]), town(r[iPCity]))) continue;
+    for (const num of m.nums) {
+      const h = all.find(x => String(x.num).toUpperCase() === String(num).toUpperCase() && (looseSame(x.st, m.st) || (x.cst && looseSame(x.cst, m.st))));
+      if (h && !names[h.id]) { names[h.id] = nm; filled++; viaMail++; }
+    }
+  }
   t.names = names; t.namesFrom = iMail >= 0 ? 'mailing' : 'property'; save();
   $('#namesRow').classList.remove('hidden');
-  $('#ownerInfo').innerHTML = `<span class="ok">${filled} owner names matched</span> of ${all.length} houses. Left blank: ${biz} businesses or missing names${iMail >= 0 ? `, ${renter} owners who live elsewhere` : `, ${multi} owners of several houses (likely landlords)`}${nohouse ? `; ${nohouse} parcels not in this territory` : ''}.${iMail < 0 ? ' This file has no mailing address, so the app can\'t confirm who lives there. If the county site offers a mailing address column, include it for better results.' : ''}`;
+  $('#ownerInfo').innerHTML = `<span class="ok">${filled} owner names matched</span> of ${all.length} houses. Left blank: ${biz} businesses or missing names${iMail >= 0 ? `, ${renter} owners who live elsewhere` : `, ${multi} owners of several houses (likely landlords)`}${nohouse ? `; ${nohouse} parcels not in this territory` : ''}.${boxed ? ` ${boxed} owners with a post office box in the same town were counted as living there.` : ''}${viaMail ? ` ${viaMail} more were found from the owner's mailing address.` : ''}${byNum ? ` ${byNum} houses were matched by house number only (the road has two names).` : ''}${iMail < 0 ? ' This file has no mailing address, so the app can\'t confirm who lives there. If the county site offers a mailing address column, include it for better results.' : ''}`;
   render();
 });
 
