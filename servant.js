@@ -596,6 +596,15 @@ function splitName(n) {
   }).filter(Boolean).join(' & ');
   return [first.replace(/\s*,\s*$/, ''), last];
 }
+// For envelopes: "Dyal, Deborah & Tolbert, Jesse" -> "Deborah Dyal & Jesse Tolbert"; "Jones, Michael G & Nancy L" -> "Michael G & Nancy L Jones"
+function displayName(n) {
+  n = String(n || '').trim(); const i = n.indexOf(','); if (i < 0) return n;
+  const last = n.slice(0, i).trim(), parts = n.slice(i + 1).split(/\s*&\s*/).map(x => x.trim()).filter(Boolean);
+  const other = parts.slice(1).some(x => { const c = x.indexOf(','); return c > 0 && x.slice(0, c).trim().toUpperCase() !== last.toUpperCase(); });
+  const fix = x => { const c = x.indexOf(','); return c < 0 ? x : (x.slice(c + 1).trim() + ' ' + x.slice(0, c).trim()).trim(); };
+  if (!other) return [parts.map(x => { const c = x.indexOf(','); return c < 0 ? x : x.slice(c + 1).trim(); }).filter(Boolean).join(' & '), last].join(' ').trim();
+  return [parts[0] + ' ' + last, ...parts.slice(1).map(fix)].join(' & ');
+}
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
   return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
@@ -629,6 +638,34 @@ $('#letterPdf').addEventListener('click', () => {
   }
   doc.setTextColor(110); doc.setFontSize(9); doc.text(`${list.length} addresses, ${shown} with owner names. Blank names: renter, landlord, business or no match.`, M, H - 20);
   FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.pdf`.trim(), doc.output('blob'), 'application/pdf', 'Letter list');
+});
+
+// Large print, 10 addresses per page, envelope style, for handing a page or two to each publisher.
+$('#letterHand').addEventListener('click', () => {
+  const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
+  const list = letterRows(t).filter(r => !r.note), PER = 10;
+  if (!list.length) return toast('No addresses to print.');
+  const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 46, pages = Math.ceil(list.length / PER);
+  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim(), top = 92, rowH = (H - top - 44) / PER;
+  for (let pg = 0; pg < pages; pg++) {
+    if (pg) doc.addPage();
+    doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(`${title}  -  Letter writing`, M, 52);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(13); doc.text(`Page ${pg + 1} of ${pages}`, W - M, 52, { align: 'right' });
+    doc.setFontSize(11); doc.setTextColor(90); doc.text('Tick the box when the letter is written. Return this page to the territory servant.', M, 72);
+    doc.setDrawColor(0); doc.setLineWidth(1); doc.line(M, 82, W - M, 82);
+    list.slice(pg * PER, pg * PER + PER).forEach((r, i) => {
+      const y = top + i * rowH, x = M + 40;
+      doc.setDrawColor(60); doc.setLineWidth(1.2); doc.rect(M, y + 4, 20, 20);
+      const who = r.name ? displayName(r.name) : 'Resident';
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(r.name ? 0 : 120);
+      doc.text(doc.splitTextToSize(who, W - x - M)[0], x, y + 18);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(14); doc.setTextColor(0);
+      doc.text(`${r.num} ${r.st}`, x, y + 37);
+      doc.text(`${r.town}${r.town && (r.state || r.zip) ? ', ' : ''}${r.state} ${r.zip}`.trim(), x, y + 55);
+      if (i < PER - 1) { doc.setDrawColor(200); doc.setLineWidth(0.5); doc.line(M, y + rowH - 4, W - M, y + rowH - 4); }
+    });
+  }
+  FM.shareOrDownload(`${title} hand-out pages.pdf`, doc.output('blob'), 'application/pdf', 'Hand-out pages');
 });
 
 /* ---------- step 5: share ---------- */
