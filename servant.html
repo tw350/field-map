@@ -146,6 +146,7 @@
         <button class="btn" type="button" id="pickOwners">Load county owner file</button>
         <p id="ownerInfo" class="hint"></p>
         <div class="row hidden" id="namesRow" style="gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="letterPdf">Letter list (PDF)</button><button class="btn" type="button" id="letterXls">Letter list (Excel)</button><button class="btn" type="button" id="letterHand">Hand-out pages (10 per page)</button>
+          <div class="row" id="handPages" style="gap:8px;flex-wrap:wrap;width:100%"></div>
           <label class="row" style="gap:8px;font-size:17px;width:100%"><input type="checkbox" id="namedOnly" style="width:24px;height:24px"> Leave off houses with no owner name (instead of printing "Resident")</label></div>
       </div>
       <button class="btn" type="button" id="mkPins">Make NW Scheduler file</button>
@@ -158,7 +159,7 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 32</p>
+    <p class="hint">Field Map version 33</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>

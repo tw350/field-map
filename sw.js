@@ -1,5 +1,5 @@
 /* Service worker: keeps the app and the saved map working with no signal. */
-const SHELL = 'fm-shell-v33';
+const SHELL = 'fm-shell-v34';
 const MAPDATA = 'fm-mapdata-v1';
 const FILES = ['./', 'index.html', 'servant.html', 'app.css', 'common.js', 'config.js', 'app.js', 'servant.js',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/jspdf.umd.min.js', 'manifest.webmanifest', 'servant.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-servant-192.png', 'icon-servant-512.png'];

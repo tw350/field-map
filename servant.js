@@ -150,6 +150,7 @@ function render(doFit) {
   $$('[data-diff]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.diff]; t.notSame = t.notSame || {}; (t.notSame[x.n.id] = t.notSame[x.n.id] || []).push(x.c.id); save(); render(); }));
   const nn = Object.keys(t.names || {}).length;
   $('#namesRow').classList.toggle('hidden', !nn);
+  if (render.last !== S.current) { $('#handPages').innerHTML = ''; render.last = S.current; }
   if (!nn && !t.namesFrom) $('#ownerInfo').textContent = ''; else if (!$('#ownerInfo').textContent) $('#ownerInfo').innerHTML = `<span class="ok">${nn} owner names loaded.</span>`;
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
   $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
@@ -644,14 +645,15 @@ $('#letterPdf').addEventListener('click', () => {
 });
 
 // Large print, 10 addresses per page, envelope style, for handing a page or two to each publisher.
-$('#letterHand').addEventListener('click', () => {
-  const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
+function handDoc(t, only) {
   const list = letterRows(t).filter(r => r.note !== 'Do Not Call'), PER = 10;
-  if (!list.length) return toast('No addresses to print.');
-  const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 46, pages = Math.ceil(list.length / PER);
+  const pages = Math.ceil(list.length / PER);
+  if (!list.length) return { pages: 0 };
+  const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 46;
   const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim(), top = 92, rowH = (H - top - 44) / PER;
-  for (let pg = 0; pg < pages; pg++) {
-    if (pg) doc.addPage();
+  const which = only == null ? [...Array(pages).keys()] : [only];
+  which.forEach((pg, n) => {
+    if (n) doc.addPage();
     doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(`${title}  -  Letter writing`, M, 52);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(13); doc.text(`Page ${pg + 1} of ${pages}`, W - M, 52, { align: 'right' });
     doc.setFontSize(11); doc.setTextColor(90); doc.text('Tick the box when the letter is written. Return this page to the territory servant.', M, 72);
@@ -668,8 +670,20 @@ $('#letterHand').addEventListener('click', () => {
       if (r.note) { doc.setFontSize(11); doc.setTextColor(150, 0, 0); doc.text('No Trespassing - letter only', W - M, y + 18, { align: 'right' }); doc.setTextColor(0); }
       if (i < PER - 1) { doc.setDrawColor(200); doc.setLineWidth(0.5); doc.line(M, y + rowH - 4, W - M, y + rowH - 4); }
     });
-  }
+  });
+  return { doc, pages, title };
+}
+// Large print, 10 addresses per page, envelope style. Also one button per page, so a single page can be emailed.
+$('#letterHand').addEventListener('click', () => {
+  const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
+  const { doc, pages, title } = handDoc(t); if (!pages) return toast('No addresses to print.');
   FM.shareOrDownload(`${title} hand-out pages.pdf`, doc.output('blob'), 'application/pdf', 'Hand-out pages');
+  const box = $('#handPages'); box.innerHTML = '<p class="hint" style="width:100%;margin:6px 0 0">One page at a time, to email to a publisher:</p>';
+  for (let i = 0; i < pages; i++) {
+    const btn = document.createElement('button'); btn.className = 'btn'; btn.type = 'button'; btn.textContent = `Page ${i + 1}`;
+    btn.addEventListener('click', () => { const h = handDoc(T(), i); FM.shareOrDownload(`${h.title} page ${i + 1} of ${h.pages}.pdf`, h.doc.output('blob'), 'application/pdf', `${h.title} page ${i + 1}`); });
+    box.appendChild(btn);
+  }
 });
 
 /* ---------- step 5: share ---------- */
