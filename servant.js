@@ -609,7 +609,7 @@ $('#namedOnly').checked = !!S.namedOnly;
 $('#namedOnly').addEventListener('change', e => { S.namedOnly = e.target.checked; save(); });
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
-  return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+  return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
     .filter(r => !$('#namedOnly').checked || r.name)
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
@@ -646,7 +646,7 @@ $('#letterPdf').addEventListener('click', () => {
 // Large print, 10 addresses per page, envelope style, for handing a page or two to each publisher.
 $('#letterHand').addEventListener('click', () => {
   const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
-  const list = letterRows(t).filter(r => !r.note), PER = 10;
+  const list = letterRows(t).filter(r => r.note !== 'Do Not Call'), PER = 10;
   if (!list.length) return toast('No addresses to print.');
   const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 46, pages = Math.ceil(list.length / PER);
   const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim(), top = 92, rowH = (H - top - 44) / PER;
@@ -665,6 +665,7 @@ $('#letterHand').addEventListener('click', () => {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(14); doc.setTextColor(0);
       doc.text(`${r.num} ${r.st}`, x, y + 37);
       doc.text(`${r.town}${r.town && (r.state || r.zip) ? ', ' : ''}${r.state} ${r.zip}`.trim(), x, y + 55);
+      if (r.note) { doc.setFontSize(11); doc.setTextColor(150, 0, 0); doc.text('No Trespassing - letter only', W - M, y + 18, { align: 'right' }); doc.setTextColor(0); }
       if (i < PER - 1) { doc.setDrawColor(200); doc.setLineWidth(0.5); doc.line(M, y + rowH - 4, W - M, y + rowH - 4); }
     });
   }
