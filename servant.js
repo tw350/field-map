@@ -656,7 +656,7 @@ function handDoc(t, only) {
     if (n) doc.addPage();
     doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(`${title}  -  Letter writing`, M, 52);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(13); doc.text(`Page ${pg + 1} of ${pages}`, W - M, 52, { align: 'right' });
-    doc.setFontSize(11); doc.setTextColor(90); doc.text('Tick the box when the letter is written. Return this page to the territory servant.', M, 72);
+    doc.setFontSize(11); doc.setTextColor(90); doc.text('Tick the box when the letter is written. Let your group overseer know when the letters have been sent.', M, 72);
     doc.setDrawColor(0); doc.setLineWidth(1); doc.line(M, 82, W - M, 82);
     list.slice(pg * PER, pg * PER + PER).forEach((r, i) => {
       const y = top + i * rowH, x = M + 40;
