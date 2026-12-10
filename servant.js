@@ -605,9 +605,12 @@ function displayName(n) {
   if (!other) return [parts.map(x => { const c = x.indexOf(','); return c < 0 ? x : x.slice(c + 1).trim(); }).filter(Boolean).join(' & '), last].join(' ').trim();
   return [parts[0] + ' ' + last, ...parts.slice(1).map(fix)].join(' & ');
 }
+$('#namedOnly').checked = !!S.namedOnly;
+$('#namedOnly').addEventListener('change', e => { S.namedOnly = e.target.checked; save(); });
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
   return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+    .filter(r => !$('#namedOnly').checked || r.name)
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
 $('#letterXls').addEventListener('click', () => {
