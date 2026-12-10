@@ -644,6 +644,24 @@ $('#letterPdf').addEventListener('click', () => {
   FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.pdf`.trim(), doc.output('blob'), 'application/pdf', 'Letter list');
 });
 
+// Save single pages: into a folder named for the territory (Chrome / Edge on a computer), otherwise one zip file.
+async function saveHandPages(list) {
+  const t = T(); if (!t) return; if (!list.length) return toast('Tick at least one page.');
+  const files = list.map(i => { const h = handDoc(t, i); return { name: `${h.title} page ${i + 1} of ${h.pages}.pdf`, blob: h.doc.output('blob'), title: h.title }; });
+  const folderName = `${files[0].title} letter pages`;
+  if (window.showDirectoryPicker) {
+    let parent;
+    try { parent = await window.showDirectoryPicker({ id: 'fm-letters', mode: 'readwrite' }); }
+    catch (e) { return; } // cancelled
+    try {
+      const dir = await parent.getDirectoryHandle(folderName, { create: true });
+      for (const f of files) { const w = await (await dir.getFileHandle(f.name, { create: true })).createWritable(); await w.write(f.blob); await w.close(); }
+      return toast(`Saved ${files.length} page${files.length > 1 ? 's' : ''} in the folder "${folderName}".`, 6000);
+    } catch (e) { toast("Couldn't save there. Saving a zip file instead.", 5000); }
+  }
+  const zip = await FM.makeZip(await Promise.all(files.map(async f => ({ name: `${folderName}/${f.name}`, data: new Uint8Array(await f.blob.arrayBuffer()) }))));
+  FM.shareOrDownload(`${folderName}.zip`, zip, 'application/zip', folderName);
+}
 // Large print, 10 addresses per page, envelope style, for handing a page or two to each publisher.
 function handDoc(t, only) {
   const list = letterRows(t).filter(r => r.note !== 'Do Not Call'), PER = 10;
@@ -678,12 +696,16 @@ $('#letterHand').addEventListener('click', () => {
   const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
   const { doc, pages, title } = handDoc(t); if (!pages) return toast('No addresses to print.');
   FM.shareOrDownload(`${title} hand-out pages.pdf`, doc.output('blob'), 'application/pdf', 'Hand-out pages');
-  const box = $('#handPages'); box.innerHTML = '<p class="hint" style="width:100%;margin:6px 0 0">One page at a time, to email to a publisher:</p>';
-  for (let i = 0; i < pages; i++) {
-    const btn = document.createElement('button'); btn.className = 'btn'; btn.type = 'button'; btn.textContent = `Page ${i + 1}`;
-    btn.addEventListener('click', () => { const h = handDoc(T(), i); FM.shareOrDownload(`${h.title} page ${i + 1} of ${h.pages}.pdf`, h.doc.output('blob'), 'application/pdf', `${h.title} page ${i + 1}`); });
-    box.appendChild(btn);
-  }
+  const box = $('#handPages');
+  box.innerHTML = `<p class="hint" style="width:100%;margin:6px 0 0">Single pages, to email one to each publisher. Tick the pages you want, then save them.</p>
+    <label class="row" style="gap:8px;font-size:17px;width:100%"><input type="checkbox" id="hpAll" style="width:24px;height:24px"> <strong>Select all</strong></label>
+    <div class="row" id="hpList" style="gap:14px;flex-wrap:wrap;width:100%"></div>
+    <button class="btn" type="button" id="hpSave">Save ticked pages to a folder</button>`;
+  for (let i = 0; i < pages; i++) box.querySelector('#hpList').insertAdjacentHTML('beforeend', `<label class="row" style="gap:6px;font-size:17px"><input type="checkbox" class="hpPg" value="${i}" style="width:24px;height:24px"> Page ${i + 1}</label>`);
+  const boxes = () => [...box.querySelectorAll('.hpPg')];
+  box.querySelector('#hpAll').addEventListener('change', e => boxes().forEach(c => c.checked = e.target.checked));
+  box.onchange = e => { if (e.target.classList.contains('hpPg')) box.querySelector('#hpAll').checked = boxes().every(c => c.checked); };
+  box.querySelector('#hpSave').addEventListener('click', () => saveHandPages(boxes().filter(c => c.checked).map(c => +c.value)));
 });
 
 /* ---------- step 5: share ---------- */
