@@ -147,7 +147,11 @@
         <p id="ownerInfo" class="hint"></p>
         <div class="row hidden" id="namesRow" style="gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="letterPdf">Letter list (PDF)</button><button class="btn" type="button" id="letterXls">Letter list (Excel)</button><button class="btn" type="button" id="letterHand">Hand-out pages (10 per page)</button>
           <div class="row" id="handPages" style="gap:8px;flex-wrap:wrap;width:100%"></div>
-          <label class="row" style="gap:8px;font-size:17px;width:100%"><input type="checkbox" id="namedOnly" style="width:24px;height:24px"> Leave off houses with no owner name (instead of printing "Resident")</label></div>
+          <div style="width:100%;font-size:17px"><strong>Which houses to print:</strong>
+            <label class="row" style="gap:8px"><input type="radio" name="letterSet" value="all" style="width:22px;height:22px"> All houses (no owner name prints as "Resident")</label>
+            <label class="row" style="gap:8px"><input type="radio" name="letterSet" value="named" style="width:22px;height:22px"> Only houses with an owner name</label>
+            <label class="row" style="gap:8px"><input type="radio" name="letterSet" value="resident" style="width:22px;height:22px"> Only "Resident" houses (renters, owner lives elsewhere, no name found)</label>
+          </div></div>
       </div>
       <button class="btn" type="button" id="mkPins">Make NW Scheduler file</button>
     </section>
@@ -159,7 +163,7 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 37</p>
+    <p class="hint">Field Map version 38</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>

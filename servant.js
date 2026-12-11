@@ -673,23 +673,25 @@ function displayName(n) {
   if (!other) return [parts.map(x => { const c = x.indexOf(','); return c < 0 ? x : x.slice(c + 1).trim(); }).filter(Boolean).join(' & '), last].join(' ').trim();
   return [parts[0] + ' ' + last, ...parts.slice(1).map(fix)].join(' & ');
 }
-$('#namedOnly').checked = !!S.namedOnly;
-$('#namedOnly').addEventListener('change', e => { S.namedOnly = e.target.checked; save(); });
+if (!S.letterSet) S.letterSet = S.namedOnly ? 'named' : 'all';
+$$('input[name=letterSet]').forEach(r => { r.checked = r.value === S.letterSet; r.addEventListener('change', () => { S.letterSet = r.value; save(); $('#handPages').innerHTML = ''; }); });
+// Added to titles and file names so the Resident pages are easy to tell apart.
+const setTag = () => S.letterSet === 'resident' ? ' Resident' : '';
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
   return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
-    .filter(r => !$('#namedOnly').checked || r.name)
+    .filter(r => S.letterSet === 'named' ? r.name : S.letterSet === 'resident' ? !r.name : true)
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
 $('#letterXls').addEventListener('click', () => {
   const t = T(); if (!t) return;
   const csv = FM.toCSV(['First name', 'Last name', 'House number', 'Street', 'Town', 'State', 'Zip', 'Note'], letterRows(t).map(r => { const [first, last] = splitName(r.name); return { 'First name': first, 'Last name': last, 'House number': r.num, Street: r.st, Town: r.town, State: r.state, Zip: r.zip, Note: r.note }; }));
-  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.csv`.trim(), csv, 'text/csv', 'Letter list');
+  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''}${setTag()} letter list.csv`.trim(), csv, 'text/csv', 'Letter list');
 });
 $('#letterPdf').addEventListener('click', () => {
   const t = T(); if (!t || !window.jspdf) return toast('Still loading. Try again in a moment.');
   const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 40, list = letterRows(t);
-  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim();
+  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}${setTag()}`.trim();
   const col = [M, M + 175, M + 285, W - M - 80], head = y => {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(title + '  -  Letter writing', M, y);
     doc.setFontSize(10); y += 22; ['Address', 'City', 'Name', 'Note'].forEach((h, i) => doc.text(h, col[i], y));
@@ -708,7 +710,7 @@ $('#letterPdf').addEventListener('click', () => {
     y += extra; doc.setDrawColor(215); doc.setLineWidth(0.4); doc.line(M, y + 6, W - M, y + 6); y += 19; if (r.name) shown++;
   }
   doc.setTextColor(110); doc.setFontSize(9); doc.text(`${list.length} addresses, ${shown} with owner names. Blank names: renter, landlord, business or no match.`, M, H - 20);
-  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''} letter list.pdf`.trim(), doc.output('blob'), 'application/pdf', 'Letter list');
+  FM.shareOrDownload(`${t.meta.catName || ''} ${t.meta.num || ''}${setTag()} letter list.pdf`.trim(), doc.output('blob'), 'application/pdf', 'Letter list');
 });
 
 // Save single pages: into a folder named for the territory (Chrome / Edge on a computer), otherwise one zip file.
@@ -735,7 +737,7 @@ function handDoc(t, only) {
   const pages = Math.ceil(list.length / PER);
   if (!list.length) return { pages: 0 };
   const doc = new jspdf.jsPDF({ unit: 'pt', format: 'letter' }), W = 612, H = 792, M = 46;
-  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}`.trim(), top = 92, rowH = (H - top - 44) / PER;
+  const title = `${t.meta.catName || 'Territory'} ${t.meta.num || ''}${setTag()}`.trim(), top = 92, rowH = (H - top - 44) / PER;
   const which = only == null ? [...Array(pages).keys()] : [only];
   which.forEach((pg, n) => {
     if (n) doc.addPage();
