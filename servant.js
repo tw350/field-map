@@ -576,7 +576,8 @@ function cleanName(raw) {
   if (!n || /owner information is missing|^null$/i.test(n)) return '';
   // County files without commas: "Last  First   Second Person" (2 spaces after the last name, 3 between people).
   if (!n.includes(',') && /\S {2}\S/.test(n)) { const ppl = n.split(/ {3,}/); const [last, ...first] = ppl[0].split(/ {2,}/); n = `${last}, ${first.join(' ')}${ppl.length > 1 ? ' & ' + ppl.slice(1).join(' & ') : ''}`; }
-  n = n.replace(/\s*\((h&wf|jtrs|jtfrs|jtwros|l\/e)\)/ig, '')
+  n = n.replace(/\s*\((h ?[&+] ?wf?|jtrs|jtfrs|jtwros|l\/e)\)/ig, '').replace(/;/g, ' &')
+       .replace(/,?\s*\b(TICWR|TIC|JTRS|JTWROS|JTROS|JTFRS|TBE|H&W|H\+W)\b\.?/ig, '').replace(/\s+TOD\b.*$/i, '')
        .replace(/\s+(co[- ]?)?trustees?\b.*$/i, '').replace(/\s+(the\s+)?(revocable|irrevocable|amended|rev|irrev)\b.*$/i, '')
        .replace(/\s+(living|liv)\s+(trust|tr)\b.*$/i, '').replace(/\s+(trust|tr)$/i, '').replace(/\s+(etals?|et al|l\/e.*|and ca.*)$/i, '')
        .replace(/^the\s+/i, '').replace(/\s{2,}/g, ' ').replace(/[ ,&]+$/, '').trim();
@@ -615,7 +616,10 @@ $('#fOwners').addEventListener('change', async e => {
   // Owners of two or more houses are likely landlords (used when the file has no mailing address).
   const houseCount = {};
   for (const r of body) { const a = splitAddr(r[iProp]); const nm = ownerKey(cleanName(r[iName])); if (a && cleanName(r[iName])) for (const n of a.nums) (houseCount[nm] = houseCount[nm] || new Set()).add(n + '|' + core(a.st).join(' ')); }
-  const names = {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0, boxed = 0;
+  // A big area may need two or more exports (the county site stops at 500 rows). Offer to add to what's loaded.
+  const had = Object.keys(t.names || {}).length;
+  const adding = had > 0 && window.confirm(`${had} owner names are already loaded for this territory.\n\nOK = add the names from this file to them (use this for a second part of the same area).\nCancel = replace them with this file.`);
+  const names = adding ? Object.assign({}, t.names) : {}; let filled = 0, renter = 0, biz = 0, multi = 0, nohouse = 0, boxed = 0;
   for (const r of body) {
     const a = splitAddr(r[iProp]); if (!a) continue;
     const raw = String(r[iName] || ''), nm = cleanName(raw);
@@ -647,31 +651,46 @@ $('#fOwners').addEventListener('change', async e => {
   }
   t.names = names; t.namesFrom = iMail >= 0 ? 'mailing' : 'property'; save();
   $('#namesRow').classList.remove('hidden');
-  $('#ownerInfo').innerHTML = `<span class="ok">${filled} owner names matched</span> of ${all.length} houses. Left blank: ${biz} businesses or missing names${iMail >= 0 ? `, ${renter} owners who live elsewhere` : `, ${multi} owners of several houses (likely landlords)`}${nohouse ? `; ${nohouse} parcels not in this territory` : ''}.${boxed ? ` ${boxed} owners with a post office box in the same town were counted as living there.` : ''}${viaMail ? ` ${viaMail} more were found from the owner's mailing address.` : ''}${byNum ? ` ${byNum} houses were matched by house number only (the road has two names).` : ''}${iMail < 0 ? ' This file has no mailing address, so the app can\'t confirm who lives there. If the county site offers a mailing address column, include it for better results.' : ''}`;
+  $('#ownerInfo').innerHTML = `${adding ? `<span class="ok">${filled} names added, ${Object.keys(names).length} in all.</span> ` : ''}${body.length >= 500 ? '<strong>This file has 500 rows, which is where the county site stops, so some parcels may be missing. Export the rest of the area as a second file and load it too (choose OK to add).</strong> ' : ''}<span class="ok">${adding ? Object.keys(names).length : filled} owner names matched</span> of ${all.length} houses. Left blank: ${biz} businesses or missing names${iMail >= 0 ? `, ${renter} owners who live elsewhere` : `, ${multi} owners of several houses (likely landlords)`}${nohouse ? `; ${nohouse} parcels not in this territory` : ''}.${boxed ? ` ${boxed} owners with a post office box in the same town were counted as living there.` : ''}${viaMail ? ` ${viaMail} more were found from the owner's mailing address.` : ''}${byNum ? ` ${byNum} houses were matched by house number only (the road has two names).` : ''}${iMail < 0 ? ' This file has no mailing address, so the app can\'t confirm who lives there. If the county site offers a mailing address column, include it for better results.' : ''}`;
   render();
 });
 
 // "Clark, Gary W Jr & Clark, Kimberly D" -> ["Gary W Jr & Kimberly D", "Clark"]; "Dyal, Deborah & Tolbert, Jesse" -> ["Deborah & Jesse Tolbert", "Dyal"]
-function splitName(n) {
-  n = String(n || '').trim(); if (!n) return ['', ''];
-  const i = n.indexOf(',');
-  if (i < 0) { const w = n.split(/\s+/); return w.length > 1 && !ENTITY.test(n) ? [w.slice(0, -1).join(' '), w[w.length - 1]] : ['', n]; }
+// "Bowers, Ronald L. & Susan R. Reynolds" -> last "Bowers", people [Ronald L.], [Susan R., Reynolds]
+function parseName(n) {
+  n = String(n || '').trim(); const i = n.indexOf(',');
+  if (i < 0) { const w = n.split(/\s+/); return w.length > 1 && !ENTITY.test(n) ? { last: w[w.length - 1], people: [{ first: w.slice(0, -1).join(' ') }] } : { last: n, people: [] }; }
   const last = n.slice(0, i).trim();
-  const first = n.slice(i + 1).split(/\s*&\s*/).map(part => {
-    const c = part.indexOf(','); if (c < 0) return part.trim();
-    const l2 = part.slice(0, c).trim(), f2 = part.slice(c + 1).trim();
-    return l2.toUpperCase() === last.toUpperCase() ? f2 : (f2 ? f2 + ' ' + l2 : l2);
-  }).filter(Boolean).join(' & ');
-  return [first.replace(/\s*,\s*$/, ''), last];
+  const parts = [];
+  for (const x of n.slice(i + 1).split(/\s*&\s*|\s+and\s+/i).map(x => x.trim().replace(/,\s*$/, '')).filter(Boolean)) {
+    const c = x.indexOf(','), before = c > 0 ? x.slice(0, c).trim() : '', after = c > 0 ? x.slice(c + 1).trim() : '';
+    if (c > 0 && /^(jr|sr|ii|iii|iv)\.?$/i.test(before)) parts.push(`${after} ${before}`);          // "Jr., Chester Phillip"
+    else if (c > 0 && /^(jr|sr|ii|iii|iv)\.?$/i.test(after)) parts.push(`${before} ${after}`);      // "Walter E, Jr"
+    else if (c > 0 && (/\s/.test(before) || /\.$/.test(before))) parts.push(before, after);           // "Jerry J., Susie D." = two people
+    else parts.push(x);
+  }
+  const people = parts.filter(Boolean).map((x, k) => {
+    const c = x.indexOf(',');
+    if (c > 0) return { first: x.slice(c + 1).trim(), last2: x.slice(0, c).trim() };
+    const w = x.split(/\s+/), lw = w[w.length - 1];
+    if (k > 0 && w.length >= 2 && (lw.toUpperCase() === last.toUpperCase() || (lw.length >= 3 && last.toUpperCase().startsWith(lw.toUpperCase())))) return { first: w.slice(0, -1).join(' ') };   // "Rachel Hays"
+    if (k > 0 && w.length >= 3 && lw.replace(/\./g, '').length > 2) return { first: w.slice(0, -1).join(' '), last2: lw }; // "Susan R. Reynolds"
+    return { first: x };
+  }).filter(p => p.first);
+  people.forEach(p => { if (p.last2 && p.last2.toUpperCase() === last.toUpperCase()) delete p.last2; });
+  return { last, people };
+}
+// For the Excel columns: "Clark, Gary W Jr & Clark, Kimberly D" -> ["Gary W Jr & Kimberly D", "Clark"]
+function splitName(n) {
+  if (!String(n || '').trim()) return ['', ''];
+  const { last, people } = parseName(n);
+  return [people.map(p => p.last2 ? `${p.first} ${p.last2}` : p.first).join(' & '), last];
 }
 // For envelopes: "Dyal, Deborah & Tolbert, Jesse" -> "Deborah Dyal & Jesse Tolbert"; "Jones, Michael G & Nancy L" -> "Michael G & Nancy L Jones"
 function displayName(n) {
-  n = String(n || '').trim(); const i = n.indexOf(','); if (i < 0) return n;
-  const last = n.slice(0, i).trim(), parts = n.slice(i + 1).split(/\s*&\s*/).map(x => x.trim()).filter(Boolean);
-  const other = parts.slice(1).some(x => { const c = x.indexOf(','); return c > 0 && x.slice(0, c).trim().toUpperCase() !== last.toUpperCase(); });
-  const fix = x => { const c = x.indexOf(','); return c < 0 ? x : (x.slice(c + 1).trim() + ' ' + x.slice(0, c).trim()).trim(); };
-  if (!other) return [parts.map(x => { const c = x.indexOf(','); return c < 0 ? x : x.slice(c + 1).trim(); }).filter(Boolean).join(' & '), last].join(' ').trim();
-  return [parts[0] + ' ' + last, ...parts.slice(1).map(fix)].join(' & ');
+  if (!String(n || '').trim()) return '';
+  const { last, people } = parseName(n); if (!people.length) return last;
+  return people.some(p => p.last2) ? people.map(p => `${p.first} ${p.last2 || last}`).join(' & ') : `${people.map(p => p.first).join(' & ')} ${last}`;
 }
 if (!S.letterSet) S.letterSet = S.namedOnly ? 'named' : 'all';
 $$('input[name=letterSet]').forEach(r => { r.checked = r.value === S.letterSet; r.addEventListener('change', () => { S.letterSet = r.value; save(); $('#handPages').innerHTML = ''; }); });
