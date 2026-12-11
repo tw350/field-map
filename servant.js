@@ -107,7 +107,9 @@ map.on('style.load', () => {
   FM.addBoundaryLayers(map);
   FM.addHouseLayers(map);
   map.addSource('vertices', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'vertices', type: 'circle', source: 'vertices', paint: { 'circle-radius': 7, 'circle-color': '#fff', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 3 } });
+  map.addLayer({ id: 'vertices', type: 'circle', source: 'vertices', paint: {
+    'circle-radius': ['case', ['get', 'mid'], 5, 8], 'circle-color': ['case', ['get', 'mid'], '#bfdbfe', '#fff'],
+    'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': ['case', ['get', 'mid'], 1.5, 3], 'circle-opacity': ['case', ['get', 'mid'], 0.85, 1] } });
   render(true);
 });
 function fit() {
@@ -118,7 +120,13 @@ function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.nu
 function drawBoundary() {
   const t = T(), b = t ? t.boundary || [] : [];
   FM.setBoundary(map, b);
-  try { map.getSource('vertices') && map.getSource('vertices').setData({ type: 'FeatureCollection', features: mode === 'draw' ? b.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } })) : [] }); } catch (e) {}
+  // Corners (drag to move, right-click to remove) and, between them, small dots that add a corner when dragged.
+  const feats = [];
+  if (mode === 'draw') {
+    b.forEach((p, i) => feats.push({ type: 'Feature', properties: { i, mid: false }, geometry: { type: 'Point', coordinates: p } }));
+    if (b.length > 2) b.forEach((p, i) => { const q = b[(i + 1) % b.length]; feats.push({ type: 'Feature', properties: { i, mid: true }, geometry: { type: 'Point', coordinates: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] } }); });
+  }
+  try { map.getSource('vertices') && map.getSource('vertices').setData({ type: 'FeatureCollection', features: feats }); } catch (e) {}
   $('#bInfo').innerHTML = b.length > 2 ? `<span class="ok">Boundary set</span> (${b.length} corners).` : 'No boundary yet.';
 }
 function render(doFit) {
@@ -215,16 +223,17 @@ function startPlace(id) {
 }
 $('#drawB').addEventListener('click', () => {
   const t = T(); if (!t) return;
-  if ((t.boundary || []).length > 2) t.boundary = [];
-  setMode('draw', 'Click each corner of the territory, going around it in order.', [
+  t.boundary = t.boundary || [];
+  setMode('draw', t.boundary.length > 2 ? 'Drag a corner to move it. Drag a small dot between corners to add a corner. Right-click a corner to remove it.' : 'Click each corner of the territory, going around it in order. You can drag corners afterwards.', [
     ['Finish', () => { save(); setMode(null); render(); if (t.boundary.length > 2) toast('Boundary saved. Now click "Get houses inside the boundary".'); }],
-    ['Undo corner', () => { t.boundary.pop(); save(); drawBoundary(); }]
+    ['Undo corner', () => { t.boundary.pop(); save(); drawBoundary(); }],
+    ['Start over', () => { if (window.confirm('Erase this boundary and draw it again?')) { t.boundary = []; save(); drawBoundary(); } }]
   ]);
 });
 $('#clearB').addEventListener('click', () => { const t = T(); if (!t) return; t.boundary = []; save(); render(); });
 map.on('click', e => {
   const t = T(); if (!t) return;
-  if (mode === 'draw') { t.boundary.push([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); save(); drawBoundary(); }
+  if (mode === 'draw') { if (Date.now() - vtxDragEnd < 400 || map.queryRenderedFeatures(box(e.point, 9), { layers: ['vertices'] }).length) return; t.boundary.push([+e.lngLat.lng.toFixed(6), +e.lngLat.lat.toFixed(6)]); save(); drawBoundary(); }
   else if (mode === 'place' && placing) {
     const hit = FM.houseAt(map, e.point), target = hit && rows().find(r => r.id === hit);
     if (target && !target.nwsId && String(target.id).startsWith('c')) {
@@ -282,6 +291,37 @@ function houseMenu(r) {
   };
   popup = new maplibregl.Popup({ closeButton: true, maxWidth: '300px', offset: 14 }).setLngLat([r.lon, r.lat]).setDOMContent(el).addTo(map);
 }
+/* ---------- drag boundary corners ---------- */
+let vtxDragEnd = 0;
+const box = (p, r) => [[p.x - r, p.y - r], [p.x + r, p.y + r]];
+function startVtxDrag(e) {
+  if (mode !== 'draw' || (e.points && e.points.length !== 1)) return;
+  const t = T(); if (!t) return;
+  const f = map.queryRenderedFeatures(box(e.point, 9), { layers: ['vertices'] }).sort((a, b) => a.properties.mid - b.properties.mid)[0]; if (!f) return;
+  e.preventDefault();
+  let i = f.properties.i, moved = false; const isMid = f.properties.mid === true || f.properties.mid === 'true', start = e.point;
+  map.getCanvas().style.cursor = 'grabbing';
+  const move = ev => {
+    if (!moved && Math.hypot(ev.point.x - start.x, ev.point.y - start.y) < 4) return;
+    if (!moved && isMid) { t.boundary.splice(i + 1, 0, null); i = i + 1; }
+    moved = true; t.boundary[i] = [+ev.lngLat.lng.toFixed(6), +ev.lngLat.lat.toFixed(6)]; drawBoundary();
+  };
+  const up = () => { map.off('mousemove', move); map.off('touchmove', move); map.getCanvas().style.cursor = ''; if (moved) { vtxDragEnd = Date.now(); save(); drawBoundary(); } };
+  map.on('mousemove', move); map.on('touchmove', move);
+  map.once(e.type === 'touchstart' ? 'touchend' : 'mouseup', up);
+}
+map.on('mousedown', 'vertices', startVtxDrag);
+map.on('touchstart', 'vertices', startVtxDrag);
+map.on('mouseenter', 'vertices', () => { if (mode === 'draw') map.getCanvas().style.cursor = 'grab'; });
+map.on('mouseleave', 'vertices', () => { map.getCanvas().style.cursor = ''; });
+map.getCanvasContainer().addEventListener('contextmenu', e => {
+  if (mode !== 'draw') return; const t = T(); if (!t) return;
+  const r = map.getCanvas().getBoundingClientRect(), pt = { x: e.clientX - r.left, y: e.clientY - r.top };
+  const f = map.queryRenderedFeatures(box(pt, 9), { layers: ['vertices'] }).find(x => !(x.properties.mid === true || x.properties.mid === 'true')); if (!f) return;
+  e.preventDefault(); if (t.boundary.length <= 3) return toast('A boundary needs at least 3 corners.');
+  t.boundary.splice(f.properties.i, 1); save(); drawBoundary();
+});
+
 map.on('mousedown', 'houses-hit', startDrag);
 map.on('touchstart', 'houses-hit', startDrag);
 
