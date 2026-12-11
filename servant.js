@@ -403,7 +403,7 @@ $('#fNws').addEventListener('change', async e => {
   }
   const r0 = mine[0];
   Object.assign(t.meta, { tid: r0.TerritoryID || t.meta.tid, catName: r0.Category || t.meta.catName });
-  t.nws = mine.map(r => ({ id: r.TerritoryAddressID, name: r.Name || '', num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, type: r.Type || 'House', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' }));
+  t.nws = mine.map(r => ({ id: r.TerritoryAddressID, name: r.Name || '', num: r.Number, st: (r.Street || '').replace(/\bSteet\b/, 'Street'), city: r.Suburb || r.City || '', zip: r.PostalCode, state: r.State, type: r.Type || 'House', lang: r.Language || '', status: FM.cleanStatus(r.Status || ''), notes: r.Notes || '' }));
   relink(t); save(); render(true);
 });
 
@@ -679,7 +679,8 @@ $$('input[name=letterSet]').forEach(r => { r.checked = r.value === S.letterSet; 
 const setTag = () => S.letterSet === 'resident' ? ' Resident' : '';
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
-  return rows(t).map(r => ({ num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+  return rows(t).map(r => ({ amish: /amish/i.test([r.lang, r.type, r.status].join(' ')), num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+    .filter(r => !r.amish)
     .filter(r => S.letterSet === 'named' ? r.name : S.letterSet === 'resident' ? !r.name : true)
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
 }
