@@ -9,7 +9,7 @@ const esc = FM.esc;
 const RESULTS = {
   nh: { label: 'Not home', status: 'Not Home', send: true },
   dnc: { label: 'Do not call', status: 'Do Not Call', send: true },
-  nt: { label: 'No trespassing', status: null, note: 'No trespassing', send: true },
+  nt: { label: 'No trespassing', status: 'Custom3', note: 'No trespassing', send: true },
   talk: { label: 'Talked', status: null },
   rv: { label: 'Return visit', status: null },
   lit: { label: 'Left literature', status: null }
@@ -47,7 +47,7 @@ const lastResult = h => {
   if (f === 'nt') return 'nt';
   if (v.some(x => x.r === 'nt')) return 'nt';
   if (v.length) return v[v.length - 1].r;
-  return /do ?not ?call|^dnc$/i.test(h.status || '') ? 'dnc' : /trespass/i.test(h.notes || '') ? 'nt' : '';
+  return FM.flagOf(h);
 };
 
 /* ---------- toast ---------- */
@@ -243,8 +243,10 @@ function changes() {
     const last = sent[sent.length - 1];
     // A house marked Do Not Call by the territory always goes back as Do Not Call, whatever was tapped.
     const terrDnc = (h.flag || FM.flagOf(h)) === 'dnc';
-    const status = terrDnc ? 'Do Not Call' : last ? RESULTS[last.r].status : FM.cleanStatus(h.status || '');
-    const statusChanged = !terrDnc && last && status !== FM.cleanStatus(h.status || '');
+    // Amish (Custom1), No Letter (Custom2) and No Trespassing (Custom3) stay as they are when a publisher taps Not home.
+    const cur = FM.cleanStatus(h.status || ''), keep = /^custom ?[123]$/i.test(cur), terrNt = (h.flag || FM.flagOf(h)) === 'nt';
+    const status = terrDnc ? 'Do Not Call' : last && last.r === 'dnc' ? 'Do Not Call' : terrNt ? (keep ? cur : 'Custom3') : last ? (keep && last.r === 'nh' ? cur : RESULTS[last.r].status) : cur;
+    const statusChanged = !terrDnc && status !== cur && (!!last || terrNt);
     const nt = (h.flag || FM.flagOf(h)) === 'nt' ? null : v.find(x => x.r === 'nt');
     if (!h.isNew && !statusChanged && !nt && !(n && n.shared)) continue;
     const adds = [];
@@ -278,7 +280,7 @@ function renderSend() {
   $('#btnSendFile').classList.toggle('hidden', !linked || !c.length);
   const last = (FM.load('fm.lastSent', {}))[current];
   $('#sendHint').textContent = linked ? `You need signal to send. It goes straight to your territory servant.${last ? ' Last sent ' + last + '.' : ''}` : 'You need signal to send. Choose Messages or Mail and send it to your territory servant.';
-  $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
+  $('#sendList').innerHTML = c.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(FM.statusLabel(x.status))}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
 }
 function renderSendCloud(c) {
   const waiting = pendingFor(current), last = (FM.load('fm.lastSent', {}))[current];
@@ -288,7 +290,7 @@ function renderSendCloud(c) {
   $('#btnSend').textContent = 'Send now'; $('#btnSend').disabled = !waiting.length;
   $('#btnSendFile').classList.toggle('hidden', !c.length);
   $('#sendHint').textContent = 'Your notes send by themselves whenever Field Map is open with signal. You don\'t need to do anything.';
-  $('#sendList').innerHTML = waiting.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(x.status)}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
+  $('#sendList').innerHTML = waiting.map(x => `<div class="card"><h3>${esc(x.h.num)} ${esc(x.h.st)}${x.h.isNew ? ' <span class="tag">New house</span>' : ''}</h3><p>Status: ${esc(FM.statusLabel(x.status))}</p>${x.n && x.n.visits.some(v => v.r === 'nt') ? '<p><span class="tag nt">No trespassing</span></p>' : ''}${x.n && x.n.shared ? `<p>Note: ${esc(x.n.shared)}</p>` : ''}</div>`).join('');
 }
 $('#btnSend').addEventListener('click', () => cloudLinked() ? sendCloud(current, false) : sendFile());
 $('#btnSendFile').addEventListener('click', () => sendFile());

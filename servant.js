@@ -413,7 +413,7 @@ function applyNoteRows(t, list) {
   const all = rows(t), key = (n, st) => String(n).trim().toUpperCase() + '|' + core(st).join(' ');
   let dnc = 0, nt = 0, miss = 0; t.marks = t.marks || {};
   for (const x of list) {
-    const isD = /do ?not ?call|^dnc$/i.test(x.Status || ''), isT = /trespass/i.test(x.Notes || '');
+    const isD = /do ?not ?call|^dnc$/i.test(x.Status || ''), isT = /trespass/i.test(x.Notes || '') || /^(custom ?3|no ?trespassing)$/i.test(x.Status || '');
     if (!isD && !isT) continue;
     const r = all.find(r => x.TerritoryAddressID && r.nwsId === x.TerritoryAddressID) || all.find(r => key(r.num, r.st) === key(x.Number, x.Street));
     if (!r) { miss++; continue; }
@@ -675,11 +675,14 @@ function displayName(n) {
 }
 if (!S.letterSet) S.letterSet = S.namedOnly ? 'named' : 'all';
 $$('input[name=letterSet]').forEach(r => { r.checked = r.value === S.letterSet; r.addEventListener('change', () => { S.letterSet = r.value; save(); $('#handPages').innerHTML = ''; }); });
+if (!S.skipStatus) S.skipStatus = ['Custom1', 'Custom2'];
+if (!S.skipV2) { if (!S.skipStatus.includes('Custom2')) S.skipStatus.push('Custom2'); S.skipV2 = 1; }
+$$('.skipSt').forEach(c => { c.checked = S.skipStatus.includes(c.value); c.addEventListener('change', () => { S.skipStatus = $$('.skipSt').filter(x => x.checked).map(x => x.value); save(); $('#handPages').innerHTML = ''; }); });
 // Added to titles and file names so the Resident pages are easy to tell apart.
 const setTag = () => S.letterSet === 'resident' ? ' Resident' : '';
 function letterRows(t) {
   const L = { dnc: 'Do Not Call', nt: 'No Trespassing' };
-  return rows(t).map(r => ({ amish: /amish/i.test([r.lang, r.type, r.status].join(' ')), num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
+  return rows(t).map(r => ({ amish: /amish/i.test([r.lang, r.type, r.status].join(' ')) || (S.skipStatus || []).includes(String(r.status).replace(/\s+/g, '')), num: r.num, st: r.st, town: r.city || '', state: r.state || '', zip: r.zip || '', city: [r.city, r.state].filter(Boolean).join(', ') + (r.zip ? ' ' + r.zip : ''), name: r.flag === 'dnc' ? '' : (t.names || {})[r.id] || '', note: L[r.flag] || '' }))
     .filter(r => !r.amish)
     .filter(r => S.letterSet === 'named' ? r.name : S.letterSet === 'resident' ? !r.name : true)
     .sort((a, b) => a.st.localeCompare(b.st) || String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));

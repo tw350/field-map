@@ -75,7 +75,10 @@ FM.decodePack = async s => {
   return FM.packExpand(JSON.parse(new TextDecoder().decode(json)));
 };
 /* A house is marked Do Not Call / No Trespassing by the territory itself (status or note from NW Scheduler, or the territory servant's mark). */
-FM.flagOf = a => /^(dnc|do ?not ?call)$/i.test(String(a.status || '').trim()) ? 'dnc' : /trespass/i.test(a.notes || '') ? 'nt' : '';
+// In this congregation's NW Scheduler: Custom1 = AMISH-PG, Custom2 = No Letter At This Time, Custom3 = No Trespassing.
+FM.STATUS_LABEL = { Custom1: 'AMISH-PG', Custom2: 'No Letter At This Time', Custom3: 'No Trespassing' };
+FM.statusLabel = st => FM.STATUS_LABEL[String(st || '').replace(/\s+/g, '')] || st;
+FM.flagOf = a => /^(dnc|do ?not ?call)$/i.test(String(a.status || '').trim()) ? 'dnc' : (/trespass/i.test(a.notes || '') || /^(custom ?3|no ?trespassing)$/i.test(String(a.status || '').trim())) ? 'nt' : '';
 FM.FLAG_LABEL = { dnc: 'DO NOT CALL', nt: 'NO TRESPASSING' };
 FM.packKey = p => `${p.cat}-${p.num}`;
 FM.packTitle = p => `${p.catName || p.cat} ${p.num}`;
