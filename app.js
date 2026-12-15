@@ -179,6 +179,15 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveT
 $('#btnAdd').addEventListener('click', () => { adding = true; ['#crosshair', '#addBanner'].forEach(s => $(s).classList.remove('hidden')); $('#mapBtns').classList.add('hidden'); });
 const endAdd = () => { adding = false; ['#crosshair', '#addBanner'].forEach(s => $(s).classList.add('hidden')); $('#mapBtns').classList.remove('hidden'); };
 $('#addCancel').addEventListener('click', endAdd);
+// Move the red circle to where the phone is (standing at the new house).
+$('#addMe').addEventListener('click', () => {
+  if (!navigator.geolocation) return toast('This phone cannot share its location.');
+  toast('Finding your location…', 8000);
+  navigator.geolocation.getCurrentPosition(p => {
+    map.jumpTo({ center: [p.coords.longitude, p.coords.latitude], zoom: Math.max(map.getZoom(), 18) });
+    toast(`Found you (within about ${Math.round(p.coords.accuracy * 3.28)} feet). Move the map if the circle isn't on the house, then tap It's here.`, 7000);
+  }, () => toast('Location is turned off. You can allow it in your phone settings.', 6000), { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+});
 let addAt = null;
 const closeAdd = () => { $('#addSheet').classList.add('hidden'); $('#shade').classList.add('hidden'); };
 $('#addHere').addEventListener('click', () => {
@@ -186,10 +195,47 @@ $('#addHere').addEventListener('click', () => {
   const streets = [...new Set(pack().addresses.map(a => a.st))].sort();
   $('#nSt').innerHTML = streets.map(s => `<option>${esc(s)}</option>`).join('') + '<option value="">Other street…</option>';
   $('#nNum').value = ''; $('#nStOther').value = ''; $('#nStOther').classList.add('hidden');
+  $('#nWhere').textContent = `Spot: ${addAt.lat.toFixed(5)}, ${addAt.lng.toFixed(5)}`;
   $('#shade').classList.remove('hidden'); $('#addSheet').classList.remove('hidden');
   setTimeout(() => $('#nNum').focus(), 50);
 });
 $('#nSt').addEventListener('change', e => $('#nStOther').classList.toggle('hidden', e.target.value !== ''));
+// Fill in the address from the state's 911 address points near the spot (needs signal).
+const AP_URL = 'https://gisdata.in.gov/server/rest/services/Hosted/Address_Points_of_Indiana_Current/FeatureServer/0/query';
+const tcase = x => String(x || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+const normSt = x => String(x || '').toUpperCase().replace(/\bCOUNTY\b/g, 'CO').replace(/\bROAD\b/g, 'RD').replace(/\bSTREET\b/g, 'ST').replace(/\bEAST\b/g, 'E').replace(/\bWEST\b/g, 'W').replace(/\bNORTH\b/g, 'N').replace(/\bSOUTH\b/g, 'S').replace(/[^A-Z0-9]/g, '');
+function setStreet(st) {
+  const opt = [...$('#nSt').options].find(o => o.value && normSt(o.value) === normSt(st));
+  if (opt) { $('#nSt').value = opt.value; $('#nStOther').classList.add('hidden'); }
+  else { $('#nSt').value = ''; $('#nStOther').classList.remove('hidden'); $('#nStOther').value = st; }
+}
+function nearestStreet() {
+  let best = null, bd = Infinity;
+  for (const a of pack().addresses) if (a.lat != null) { const d = (a.lat - addAt.lat) ** 2 + ((a.lon - addAt.lng) * Math.cos(addAt.lat * Math.PI / 180)) ** 2; if (d < bd) { bd = d; best = a; } }
+  return best && best.st;
+}
+$('#nLookup').addEventListener('click', async () => {
+  if (!addAt) return;
+  const btn = $('#nLookup'); btn.disabled = true; btn.textContent = 'Looking up…';
+  try {
+    const q = new URLSearchParams({ geometry: `${addAt.lng},${addAt.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', distance: '90', units: 'esriSRUnit_Meter',
+      outFields: 'add_number,addnum_suf,geopredir,st_premod,st_pretyp,st_presep,st_name,st_postyp,geosufdir,st_posmod', returnGeometry: 'true', outSR: '4326', f: 'json' });
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+    const j = await (await fetch(AP_URL + '?' + q, { signal: ctl.signal })).json(); clearTimeout(timer);
+    const pts = (j.features || []).filter(f => f.attributes && f.attributes.add_number != null);
+    if (!pts.length) throw new Error('none');
+    const d = f => (f.geometry.y - addAt.lat) ** 2 + ((f.geometry.x - addAt.lng) * Math.cos(addAt.lat * Math.PI / 180)) ** 2;
+    const a = pts.sort((x, y) => d(x) - d(y))[0].attributes;
+    const st = [a.geopredir, tcase(a.st_premod), a.st_pretyp, a.st_presep, tcase(a.st_name), a.st_postyp, a.geosufdir, tcase(a.st_posmod)].map(x => (x == null ? '' : String(x).trim())).filter(Boolean).join(' ');
+    $('#nNum').value = String(a.add_number) + (a.addnum_suf ? String(a.addnum_suf).trim() : ''); setStreet(st);
+    toast('Filled in from the county address records. Check it against the mailbox.', 6000);
+  } catch (e) {
+    const st = nearestStreet();
+    if (st) setStreet(st);
+    toast(e.message === 'none' ? `No address on record at this spot (it may be a new house). ${st ? 'Street filled in from the nearest house. ' : ''}Type the number from the mailbox.`
+                               : `Couldn't reach the address records (no signal?). ${st ? 'Street filled in from the nearest house. ' : ''}Type the number from the mailbox.`, 7000);
+  } finally { btn.disabled = false; btn.textContent = 'Get the address at this spot'; }
+});
 $('#nCancel').addEventListener('click', closeAdd);
 $('#nSave').addEventListener('click', () => {
   const num = $('#nNum').value.trim(), st = ($('#nSt').value || $('#nStOther').value).trim();

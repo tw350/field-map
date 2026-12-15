@@ -28,6 +28,7 @@
 <svg class="crosshair hidden" id="crosshair" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="14" fill="none" stroke="#b91c1c" stroke-width="4"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#b91c1c" stroke-width="4"/></svg>
 <div class="banner hidden" id="addBanner">
   <p>Move the map so the red circle is on the new house.</p>
+  <button class="btn" id="addMe" type="button">Use my location</button>
   <button class="btn primary" id="addHere" type="button">It's here</button>
   <button class="btn" id="addCancel" type="button">Cancel</button>
 </div>
@@ -113,7 +114,7 @@
     <p><span class="tag">White</span> not visited &nbsp; <span class="tag nh">Not home</span> &nbsp; <span class="tag talk">Talked</span> &nbsp; <span class="tag rv">Return visit</span> &nbsp; <span class="tag lit">Left literature</span> &nbsp; <span class="tag dnc">Do not call</span> &nbsp; <span class="tag nt">No trespassing</span></p>
   </div>
   <p class="hint">Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-  <p class="hint">Field Map version 44</p>
+  <p class="hint">Field Map version 46</p>
 </div></section>
 
 <nav class="tabs" aria-label="Sections">
@@ -158,6 +159,8 @@
 <section class="sheet hidden" id="addSheet" role="dialog" aria-modal="true" aria-labelledby="aTitle">
   <div class="grab"></div>
   <h2 id="aTitle">Add a new house</h2>
+  <p class="hint" id="nWhere"></p>
+  <button class="btn big" id="nLookup" type="button">Get the address at this spot</button>
   <label class="lbl" for="nNum">House number</label><input type="text" id="nNum" inputmode="numeric" autocomplete="off">
   <label class="lbl" for="nSt">Street</label><select id="nSt"></select>
   <input type="text" id="nStOther" class="hidden" placeholder="Street name" style="margin-top:8px">

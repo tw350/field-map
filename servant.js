@@ -851,6 +851,50 @@ $('#mkPins').addEventListener('click', () => {
   toast(`Saved "${t.meta.cat}-${t.meta.num} for NW Scheduler.csv" (${out.length} addresses) to Downloads. Import it into NW Scheduler.`, 7000);
 });
 
+/* ---------- mark Amish homes from a county file ---------- */
+$('#pickAmish').addEventListener('click', () => { if (!T()) return; if (!rows().length) return toast('Fill in the houses first.'); $('#fAmish').click(); });
+$('#fAmish').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
+  let table;
+  try { table = /\.xlsx$/i.test(f.name) ? await FM.readXlsx(f) : FM.parseCSV(await f.text()); }
+  catch (err) { return toast("That file couldn't be read. Use the Excel or CSV file downloaded from the county site.", 6000); }
+  table = table.filter(r => r.some(c => String(c).trim())); if (table.length < 2) return toast('That file is empty.');
+  const head = table[0].map(h => String(h).toLowerCase()), has = re => head.findIndex(h => re.test(h));
+  const iName = has(/owner name|^owner$|^name$/), iProp = has(/property (street|address)|site address|location address|situs/), iMail = has(/mail|owner (street|address)/);
+  if (iProp < 0 && iMail < 0) return toast("Couldn't find the address columns in that file.", 6000);
+  const all = rows();
+  const find = (num, st) => all.find(r => String(r.num).toUpperCase() === String(num).toUpperCase() && (looseSame(r.st, st) || (r.cst && looseSame(r.cst, st))))
+                         || all.find(r => r.cnum && String(r.cnum).toUpperCase() === String(num).toUpperCase() && looseSame(r.cst, st));
+  const found = {};
+  for (const r of table.slice(1)) {
+    const who = cleanName(iName >= 0 ? r[iName] : '');
+    // The parcel's own house, and the house the owner gets mail at (where the family lives).
+    for (const [col, why] of [[iProp, 'parcel'], [iMail, 'owner lives here']]) {
+      if (col < 0) continue; const a = splitAddr(r[col]); if (!a) continue;
+      for (const n of a.nums) { const h = find(n, a.st); if (h && !found[h.id]) found[h.id] = { h, who, why }; }
+    }
+  }
+  const list = Object.values(found).sort((a, b) => a.h.st.localeCompare(b.h.st) || String(a.h.num).localeCompare(String(b.h.num), undefined, { numeric: true }));
+  const label = x => { const h = x.h, dnc = (h.flag || FM.flagOf(h)) === 'dnc', already = /^custom ?1$/i.test(String(h.status || '')), linked = !!h.nwsId;
+    return { dnc, already, linked, note: dnc ? ' (Do Not Call, left alone)' : already ? ' (already AMISH-PG)' : !linked ? ' (not in NW Scheduler yet, so it can\'t be updated)' : '' }; };
+  $('#amishList').innerHTML = list.map((x, i) => { const L = label(x), ok = !L.dnc && !L.already && L.linked;
+    return `<label class="row" style="gap:8px;font-size:16px;align-items:flex-start"><input type="checkbox" class="amPick" value="${i}" ${ok ? 'checked' : 'disabled'} style="width:22px;height:22px;flex:none"> <span><b>${esc(x.h.num + ' ' + x.h.st)}</b> ${esc(x.who || '')}<span class="hint">${L.note}</span></span></label>`; }).join('');
+  const n = list.filter(x => { const L = label(x); return !L.dnc && !L.already && L.linked; }).length;
+  $('#amishInfo').innerHTML = list.length ? `<span class="ok">${list.length} houses in this territory match the Amish list.</span> ${n} can be marked. Untick any that aren't Amish homes.` : 'No houses in this territory match that file.';
+  $('#mkAmish').classList.toggle('hidden', !n);
+  $('#mkAmish').onclick = () => {
+    const pick = $$('.amPick').filter(c => c.checked && !c.disabled).map(c => list[+c.value].h);
+    if (!pick.length) return toast('Tick at least one house.');
+    const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
+    const out = pick.map(r => ({ TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,
+      TerritoryAddressID: r.nwsId, Type: r.type || 'House', Status: 'Custom1', Latitude: r.lat ?? '', Longitude: r.lon ?? '',
+      Number: r.num, Street: r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || '' }));
+    const name = `${t.meta.cat}-${t.meta.num} Amish for NW Scheduler.csv`;
+    FM.shareOrDownload(name, FM.toCSV(COLS, out), 'text/csv', 'For NW Scheduler');
+    toast(`Saved "${name}" (${out.length} houses). Import it into NW Scheduler, then load the NW Scheduler export again in step 4.`, 8000);
+  };
+});
+
 /* ---------- backup ---------- */
 $('#backup').addEventListener('click', () => {
   FM.shareOrDownload(`Field Map territory servant backup ${FM.isoDay()}.json`, JSON.stringify({ fieldMapBackup: 1, saved: FM.isoDay(), state: S }), 'application/json', 'Field Map backup');

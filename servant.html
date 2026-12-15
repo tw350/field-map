@@ -162,6 +162,13 @@
           </div></div>
       </div>
       <button class="btn" type="button" id="mkPins">Make NW Scheduler file</button>
+      <div style="border-top:2px solid var(--line);margin-top:10px;padding-top:8px">
+        <p><strong>Mark Amish homes (optional)</strong><br><span class="hint">In Beacon, select the Amish parcels (Amish Land layer) and download them with Owner Street ticked. Load the file here, check the list, then import the file it makes into NW Scheduler. Those homes get the AMISH-PG status. Do Not Call houses are never changed.</span></p>
+        <button class="btn" type="button" id="pickAmish">Load county Amish list</button>
+        <p id="amishInfo" class="hint"></p>
+        <div id="amishList"></div>
+        <button class="btn hidden" type="button" id="mkAmish">Make NW Scheduler file to mark these AMISH-PG</button>
+      </div>
     </section>
     <section class="step">
       <h2>Backup</h2>
@@ -171,12 +178,13 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 44</p>
+    <p class="hint">Field Map version 46</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>
 <div class="toast hidden" id="toast" role="status"></div>
 <input type="file" id="fNws" accept=".csv,text/csv" class="hidden">
+<input type="file" id="fAmish" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden">
 <input type="file" id="fOwners" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden">
 <input type="file" id="fPub" accept=".csv,text/csv" class="hidden">
 <input type="file" id="fBackup" accept=".json,application/json" class="hidden">
