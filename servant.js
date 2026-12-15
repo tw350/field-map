@@ -529,10 +529,20 @@ $('#aGo').addEventListener('click', async () => {
 async function loadHolders() {
   const t = T(); if (!signedIn() || !t) { $('#holders').innerHTML = ''; return; }
   try {
-    const list = await FM.sb.select('assignments', `territory=eq.${encodeURIComponent(S.current)}&returned_at=is.null&select=id,device_id,created_at&order=created_at`, await token());
-    $('#holders').innerHTML = list.length ? '<p class="lbl">Checked out to</p>' + list.map(a => { const p = phones.find(x => x.id === a.device_id); return `<div class="row" style="justify-content:space-between;padding:4px 0"><span>${esc(p ? p.publisher : 'a removed phone')} <span class="hint">since ${esc(new Date(a.created_at).toLocaleDateString())}</span></span><button class="btn" type="button" data-ret="${a.id}" style="min-height:40px">Turn in</button></div>`; }).join('') : '<p class="hint">Not checked out to anyone.</p>';
+    let list;
+    try { list = await FM.sb.select('assignments', `territory=eq.${encodeURIComponent(S.current)}&returned_at=is.null&select=id,device_id,created_at,shared_by&order=created_at`, await token()); }
+    catch (e) { list = await FM.sb.select('assignments', `territory=eq.${encodeURIComponent(S.current)}&returned_at=is.null&select=id,device_id,created_at&order=created_at`, await token()); } // before the sharing setup
+    // The first copy you assigned is the responsible publisher; everyone else is helping (shared copies show who shared them).
+    list.sort((a, b) => (!!a.shared_by - !!b.shared_by) || String(a.created_at).localeCompare(String(b.created_at)));
+    const lead = list.find(a => !a.shared_by), nm = id => { const p = phones.find(x => x.id === id); return p ? p.publisher : 'a removed phone'; };
+    $('#holders').innerHTML = list.length ? '<p class="lbl">Checked out to</p>' + list.map(a => { const role = list.length > 1 ? (a === lead ? ' <span class="ok">· responsible</span>' : ` <span class="hint">· helping${a.shared_by ? ', shared by ' + esc(nm(a.shared_by)) : ''}</span>`) : ''; return `<div class="row" style="justify-content:space-between;padding:4px 0"><span>${esc(nm(a.device_id))}${role} <span class="hint">since ${esc(new Date(a.created_at).toLocaleDateString())}</span></span><button class="btn" type="button" data-ret="${a.id}" style="min-height:40px">Turn in</button></div>`; }).join('') : '<p class="hint">Not checked out to anyone.</p>';
     $$('[data-ret]').forEach(b => b.addEventListener('click', async () => {
-      try { await FM.sb.update('assignments', 'id=eq.' + b.dataset.ret, { returned_at: new Date().toISOString() }, await token()); await loadHolders(); toast("Turned in. It's removed from their phone the next time it has signal. Their own notes stay."); } catch (e) { toast('Could not turn in: ' + e.message); }
+      try {
+        const tk = await token(), now = new Date().toISOString(), a = list.find(x => String(x.id) === b.dataset.ret);
+        await FM.sb.update('assignments', 'id=eq.' + b.dataset.ret, { returned_at: now }, tk);
+        // Copies this publisher shared end with theirs.
+        if (a && !a.shared_by) { try { await FM.sb.update('assignments', `shared_by=eq.${a.device_id}&territory=eq.${encodeURIComponent(S.current)}&returned_at=is.null`, { returned_at: now }, tk); } catch (e) {} }
+        await loadHolders(); toast("Turned in. It's removed from their phone the next time it has signal. Their own notes stay."); } catch (e) { toast('Could not turn in: ' + e.message); }
     }));
   } catch (e) { $('#holders').innerHTML = ''; }
 }

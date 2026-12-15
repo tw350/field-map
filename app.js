@@ -350,7 +350,51 @@ async function sendFile() {
 }
 
 /* ---------- more: territories, offline, name, install ---------- */
+/* ---------- share a territory with a companion ---------- */
+// Which assignment brought the open territory to this phone, and was it shared by a companion?
+function myAssignment(k = current) {
+  const got = FM.load('fm.assigned', {}), meta = FM.load('fm.asgMeta', {});
+  const ids = Object.keys(got).filter(id => got[id] === k && meta[id]);
+  const own = ids.find(id => !meta[id].by);
+  return own ? { id: own, ...meta[own] } : ids.length ? { id: ids[0], ...meta[ids[0]] } : null;
+}
+let companions = null;
+function renderShare() {
+  const card = $('#shareCard'); if (!card) return;
+  const a = device && device.paired ? myAssignment() : null;
+  card.classList.toggle('hidden', !a);
+  if (!a) return;
+  const title = esc(FM.packTitle(territories[current]));
+  if (a.by) { $('#shareBody').innerHTML = `<p><strong>${esc(a.by)}</strong> shared ${title} with you. Your own notes and calls stay on your phone. Not home, Do not call and No trespassing still go to the territory servant.</p>`; return; }
+  const mine = (device.shares || []).filter(x => x.territory === a.territory);
+  $('#shareBody').innerHTML = `<p class="hint">Give a companion working with you their own copy of ${title}. They keep their own notes. The territory servant sees who has it. Their phone must already be connected.</p>
+    ${mine.length ? '<p class="lbl">Shared with</p>' + mine.map(x => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0"><strong>${esc(x.publisher || 'a companion')}</strong><button class="btn" type="button" data-unshare="${x.id}">Stop sharing</button></div>`).join('') : ''}
+    <label class="lbl" for="compPick">Companion</label>
+    <select id="compPick"><option value="">${companions ? 'Choose a companion…' : 'Loading names…'}</option>${(companions || []).filter(c => !mine.some(m => m.publisher === c.publisher)).map(c => `<option value="${esc(c.id)}">${esc(c.publisher)}</option>`).join('')}</select>
+    <button class="btn primary big" type="button" id="btnShare">Share</button>`;
+  $$('[data-unshare]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await FM.sb.rpc('fm_unshare', { p_id: device.id, p_secret: device.secret, p_assignment: +b.dataset.unshare }); device.shares = (device.shares || []).filter(x => String(x.id) !== b.dataset.unshare); FM.save('fm.device', device); renderShare(); toast("Stopped sharing. It leaves their phone the next time it has signal. Their own notes stay."); }
+    catch (e) { b.disabled = false; toast('Could not stop sharing. You need signal.'); }
+  }));
+  $('#btnShare').addEventListener('click', shareNow);
+  if (!companions && navigator.onLine) FM.sb.rpc('fm_companions', { p_id: device.id, p_secret: device.secret }).then(list => { companions = list || []; renderShare(); }).catch(() => { companions = []; renderShare(); });
+}
+async function shareNow() {
+  const a = myAssignment(), c = (companions || []).find(x => x.id === $('#compPick').value);
+  if (!a || a.by) return;
+  if (!c) return toast('Choose a companion first.');
+  const btn = $('#btnShare'); btn.disabled = true; btn.textContent = 'Sharing…';
+  try {
+    const sealed = await FM.keys.seal(await FM.keys.shared(device.priv, c.pubkey), await FM.encodePack(territories[current]));
+    const id = await FM.sb.rpc('fm_share', { p_id: device.id, p_secret: device.secret, p_territory: a.territory, p_to: c.id, p_payload: sealed });
+    device.shares = (device.shares || []).filter(x => !(x.territory === a.territory && x.publisher === c.publisher)).concat([{ id, territory: a.territory, publisher: c.publisher }]); FM.save('fm.device', device);
+    renderShare(); toast(`Shared with ${c.publisher}. It shows up on their phone within a minute.`, 6000);
+  } catch (e) { btn.disabled = false; btn.textContent = 'Share'; toast(/assigned to/.test(e.message || '') ? 'Only the publisher this territory is assigned to can share it.' : "Couldn't share. You need signal. If it keeps failing, ask your territory servant.", 6000); }
+}
+
 function renderMore() {
+  renderShare();
   const keys = Object.keys(territories);
   $('#terrList').innerHTML = keys.length ? keys.map(k => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><strong>${esc(FM.packTitle(territories[k]))}${k === current ? ' (open)' : ''}</strong><span class="row">${k !== current ? `<button class="btn" type="button" data-use="${esc(k)}">Open</button>` : ''}<button class="btn danger" type="button" data-del="${esc(k)}">Turn in</button></span></div>`).join('') : '<p class="hint">None yet.</p>';
   $$('[data-use]').forEach(b => b.addEventListener('click', () => { current = b.dataset.use; saveAll(); startTerritory(); showTab('map'); }));
@@ -605,11 +649,16 @@ async function cloudSync() {
     if (device.paired && device.servantPub) {
       const key = await FM.keys.shared(device.priv, device.servantPub);
       const got = FM.load('fm.assigned', {}); // assignment id -> territory key
+      const prevMeta = FM.load('fm.asgMeta', {}), meta = {}; // assignment id -> { territory, by } (by = name of the publisher who shared it)
       const active = new Set();
       for (const a of st.assignments || []) {
-        active.add(String(a.id));
+        active.add(String(a.id)); meta[a.id] = { territory: a.territory, by: a.shared_by ? (a.shared_by_name || 'a companion') : null };
         if (got[a.id]) continue;
-        try { const p = await FM.decodePack(await FM.keys.open(key, a.payload)); got[a.id] = FM.packKey(p); FM.save('fm.assigned', got); installPack(p, true); }
+        try {
+          const k2 = a.sender_pubkey ? await FM.keys.shared(device.priv, a.sender_pubkey) : key; // shared by a companion, or from the territory servant
+          const p = await FM.decodePack(await FM.keys.open(k2, a.payload)); got[a.id] = FM.packKey(p); FM.save('fm.assigned', got); installPack(p, true);
+          if (a.shared_by) toast(`${a.shared_by_name || 'A companion'} shared territory ${FM.packTitle(p)} with you.`, 6000);
+        }
         catch (e) { /* could not read: the territory servant may need to assign it again */ }
       }
       // Territories the territory servant took back are removed from this phone. Your own notes stay.
@@ -622,12 +671,14 @@ async function cloudSync() {
           delete territories[k]; delete newHouses[k];
           if (current === k) current = Object.keys(territories)[0] || null;
           saveAll(); startTerritory();
-          toast(`Territory ${title} was turned in to your territory servant.`, 6000);
+          const by = prevMeta[id] && prevMeta[id].by;
+          toast(by ? `${by}'s shared copy of territory ${title} has ended. Your own notes stay on this phone.` : `Territory ${title} was turned in to your territory servant.`, 6000);
         }
       }
       FM.save('fm.assigned', got);
+      FM.save('fm.asgMeta', meta); device.shares = st.shares || []; FM.save('fm.device', device);
     }
-    renderLink();
+    renderLink(); renderShare();
   } catch (e) { /* no signal or mailbox asleep: try again later */ }
   finally { syncing = false; }
 }
