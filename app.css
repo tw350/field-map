@@ -70,7 +70,7 @@ textarea { min-height: 84px; resize: vertical; }
 .visits { list-style: none; padding: 0; margin: 6px 0; }
 .visits li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
 .tag { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 14px; font-weight: 700; background: var(--panel); white-space: nowrap; }
-.tag.nh { background: #fde68a; } .tag.talk { background: #bbf7d0; } .tag.rv { background: #e9d5ff; } .tag.lit { background: #a5f3fc; } .tag.dnc { background: #fecaca; } .tag.nt { background: #111827; color: #fff; } .tag.off { background: #e5e7eb; color: #374151; }
+.tag.nh { background: #fde68a; } .tag.talk { background: #bbf7d0; } .tag.rv { background: #e9d5ff; } .tag.lit { background: #a5f3fc; } .tag.dnc { background: #fecaca; } .tag.nt { background: #111827; color: #fff; } .tag.off { background: #e5e7eb; color: #374151; } .tag.am { background: #8b5e34; color: #fff; }
 
 /* lists */
 .street { font-size: 15px; font-weight: 800; text-transform: none; color: var(--soft); margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }

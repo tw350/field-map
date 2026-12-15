@@ -96,7 +96,7 @@ function drawTerritory(fit) {
 }
 function paintPin() {
   if (!map) return;
-  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
+  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, am: FM.isAmish(h), warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
 }
 function fitTerritory(animate = true) {
   const b = FM.bounds(pack()); if (!b || !map) return;
@@ -122,7 +122,7 @@ function openHouse(h) {
   const prev = selected; selected = h;
   if (prev) paintPin(prev); paintPin(h);
   $('#hTitle').textContent = `${h.num} ${h.st}`;
-  $('#hWho').textContent = [h.type && h.type !== 'House' ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
+  $('#hWho').textContent = [FM.isAmish(h) ? 'Amish home' : '', h.type && h.type !== 'House' && !/amish/i.test(h.type) ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
   const n = noteOf(h) || { personal: '', shared: '', visits: [] };
   const warn = lastResult(h), fromTerr = (h.flag || FM.flagOf(h)) === warn;
   const fl = $('#hFlag');
@@ -258,7 +258,7 @@ function renderList() {
   const list = houses().filter(h => !q || `${h.num} ${h.st} ${h.name}`.toLowerCase().includes(q));
   $('#list').innerHTML = list.length ? byStreet(list).map(([st, hs]) => `<div class="street">${esc(st)}</div>` + hs.map(h => {
     const r = lastResult(h), n = noteOf(h);
-    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(r === 'dnc' || r === 'nt' ? FM.FLAG_LABEL[r] : RESULTS[r].label)}</span>` : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
+    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(r === 'dnc' || r === 'nt' ? FM.FLAG_LABEL[r] : RESULTS[r].label)}</span>` : ''}${FM.isAmish(h) ? '<span class="tag am">Amish</span>' : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
   }).join('')).join('') : '<p class="empty">No houses match.</p>';
   $$('#list .item').forEach(b => b.addEventListener('click', () => openHouse(houses().find(h => h.id === b.dataset.id))));
 }

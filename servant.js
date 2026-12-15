@@ -116,7 +116,7 @@ function fit() {
   const t = T(); if (!t) return;
   const b = FM.bounds({ addresses: rows(), boundary: t.boundary }); if (b) map.fitBounds(b, { padding: 60, maxZoom: 17, animate: false });
 }
-function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon, r: r.flag, warn: r.flag })), dragging); }
+function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon, r: r.flag, am: FM.isAmish(r), warn: r.flag })), dragging); }
 function drawBoundary() {
   const t = T(), b = t ? t.boundary || [] : [];
   FM.setBoundary(map, b);

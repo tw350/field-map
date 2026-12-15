@@ -209,7 +209,9 @@ FM.streetLabels = (map, houses) => {
 };
 
 /* ---------- house dots with numbers ---------- */
-FM.COLORS = { '': '#ffffff', nh: '#f59e0b', talk: '#15803d', rv: '#7e22ce', lit: '#0e7490', dnc: '#b91c1c', nt: '#111827' };
+FM.COLORS = { '': '#ffffff', nh: '#f59e0b', talk: '#15803d', rv: '#7e22ce', lit: '#0e7490', dnc: '#b91c1c', nt: '#111827', am: '#8b5e34' };
+// Amish homes: NW Scheduler status Custom1 (AMISH-PG), or Amish in the type or language.
+FM.isAmish = h => /^custom ?1$/i.test(String(h.status || '').trim()) || /amish/i.test([h.type, h.lang, h.status].join(' '));
 FM.labelFont = map => {
   try {
     for (const l of map.getStyle().layers) { const f = l.layout && l.layout['text-font']; if (Array.isArray(f) && f.every(x => typeof x === 'string') && /bold/i.test(f[0])) return f; }
@@ -219,13 +221,16 @@ FM.labelFont = map => {
 FM.addHouseLayers = map => {
   if (map.getSource('houses')) return;
   map.addSource('houses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  const color = ['match', ['get', 'r'], 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff'];
+  // Amish homes are brown until visited; after a visit they keep a thick brown ring.
+  const color = ['case', ['all', ['==', ['get', 'am'], 1], ['==', ['get', 'r'], '']], FM.COLORS.am,
+    ['match', ['get', 'r'], 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff']];
   // invisible, finger-sized target around each dot
   map.addLayer({ id: 'houses-hit', type: 'circle', source: 'houses', paint: { 'circle-radius': 20, 'circle-opacity': 0, 'circle-stroke-width': 0 } });
   map.addLayer({ id: 'houses-sel', type: 'circle', source: 'houses', filter: ['==', ['get', 'sel'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 11, 17, 16, 19, 20], 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 4 } });
   map.addLayer({ id: 'houses-dot', type: 'circle', source: 'houses', paint: {
     'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, ['case', ['==', ['get', 'warnp'], 1], 6, 4], 15, ['case', ['==', ['get', 'warnp'], 1], 9, 6], 17, ['case', ['==', ['get', 'warnp'], 1], 12, 9], 19, ['case', ['==', ['get', 'warnp'], 1], 15, 12]], 'circle-color': color,
-    'circle-stroke-color': ['case', ['==', ['get', 'isNew'], 1], '#1d4ed8', '#111827'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 17, 2.5] } });
+    'circle-stroke-color': ['case', ['==', ['get', 'isNew'], 1], '#1d4ed8', ['all', ['==', ['get', 'am'], 1], ['!=', ['get', 'r'], '']], FM.COLORS.am, '#111827'],
+    'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, ['case', ['all', ['==', ['get', 'am'], 1], ['!=', ['get', 'r'], '']], 3, 1.5], 17, ['case', ['all', ['==', ['get', 'am'], 1], ['!=', ['get', 'r'], '']], 5, 2.5]] } });
   map.addLayer({ id: 'houses-label', type: 'symbol', source: 'houses', minzoom: 14, layout: {
     'text-field': ['get', 'label'], 'text-font': FM.labelFont(map), 'text-size': ['interpolate', ['linear'], ['zoom'], 14, 12, 16, 15, 18, 19],
     'text-variable-anchor': ['bottom', 'right', 'left', 'top'], 'text-radial-offset': 0.85, 'text-padding': 1, 'symbol-sort-key': ['get', 'order'], 'text-allow-overlap': ['!=', ['get', 'warnp'], 0] },
@@ -235,7 +240,7 @@ FM.addHouseLayers = map => {
 FM.setHouses = (map, list, selId) => {
   const src = map.getSource && map.getSource('houses'); if (!src) return;
   src.setData({ type: 'FeatureCollection', features: list.filter(h => h.lat != null).map((h, i) => ({ type: 'Feature', id: i,
-    properties: { id: String(h.id), num: String(h.num), label: h.warn ? `${h.num}\n${FM.FLAG_LABEL[h.warn]}` : String(h.num), r: h.r || '', isNew: h.isNew ? 1 : 0, sel: String(h.id) === String(selId) ? 1 : 0, order: h.warn ? -1 : i, warnp: h.warn ? 1 : 0 }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })) });
+    properties: { id: String(h.id), num: String(h.num), label: h.warn ? `${h.num}\n${FM.FLAG_LABEL[h.warn]}` : String(h.num), r: h.r || '', am: h.am ? 1 : 0, isNew: h.isNew ? 1 : 0, sel: String(h.id) === String(selId) ? 1 : 0, order: h.warn ? -1 : i, warnp: h.warn ? 1 : 0 }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })) });
 };
 /* The house nearest a tap, allowing for a fingertip's size. */
 FM.houseAt = (map, point) => {
