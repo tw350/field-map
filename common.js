@@ -313,7 +313,28 @@ FM.NWS_STATUS = { 'NotHome': 'Not Home', 'DoNotCall': 'Do Not Call', 'Home': 'At
 FM.cleanStatus = s => FM.NWS_STATUS[s] !== undefined ? FM.NWS_STATUS[s] : s;
 
 /* ---------- service worker ---------- */
-FM.registerSW = () => { if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {}); };
+/* Keeps the app up to date: checks for a new version whenever the app comes back on screen (an iPhone often
+   resumes a paused copy instead of starting fresh), and offers a one-tap update. Notes and territories are untouched. */
+FM.registerSW = () => {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let shown = false;
+  const offer = () => {
+    if (shown || !hadController) return; shown = true;
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'updateBanner';
+    b.textContent = 'A new version of Field Map is ready. Tap here to update.';
+    b.style.cssText = 'position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:9999;padding:14px 16px;border:0;border-radius:12px;background:#15803d;color:#fff;font:600 17px system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3);text-align:left;cursor:pointer';
+    b.addEventListener('click', () => location.reload());
+    document.body.appendChild(b);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', offer);
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    window.addEventListener('online', check);
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
+};
 
 window.FM = FM;
 
