@@ -10,6 +10,7 @@ const RESULTS = {
   nh: { label: 'Not home', status: 'Not Home', send: true },
   dnc: { label: 'Do not call', status: 'Do Not Call', send: true },
   nt: { label: 'No trespassing', status: 'Custom3', note: 'No trespassing', send: true },
+  am: { label: 'Amish-PG', status: 'Custom1', send: true }, // an Amish home (brown dot); goes to the territory servant
   talk: { label: 'Talked', status: null },
   rv: { label: 'Return visit', status: null },
   lit: { label: 'Left literature', status: null }
@@ -40,8 +41,10 @@ const ensureNote = h => {
   Object.assign(notes[k], { addr: `${h.num} ${h.st}`, name: h.name || '', terr: FM.packTitle(pack()), lat: h.lat, lon: h.lon });
   return notes[k];
 };
+// Amish home: marked in NW Scheduler, or tapped Amish-PG on this phone.
+const isAm = h => { const n = noteOf(h); return FM.isAmish(h) || !!(n && n.visits.some(x => x.r === 'am')); };
 const lastResult = h => {
-  const n = noteOf(h), v = n ? n.visits : [];
+  const n = noteOf(h), v = n ? n.visits.filter(x => x.r !== 'am') : [];
   const f = h.flag || FM.flagOf(h);
   if (f === 'dnc' || v.some(x => x.r === 'dnc')) return 'dnc';
   if (f === 'nt') return 'nt';
@@ -96,7 +99,7 @@ function drawTerritory(fit) {
 }
 function paintPin() {
   if (!map) return;
-  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, am: FM.isAmish(h), warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
+  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, am: isAm(h), warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
 }
 function fitTerritory(animate = true) {
   const b = FM.bounds(pack()); if (!b || !map) return;
@@ -122,7 +125,7 @@ function openHouse(h) {
   const prev = selected; selected = h;
   if (prev) paintPin(prev); paintPin(h);
   $('#hTitle').textContent = `${h.num} ${h.st}`;
-  $('#hWho').textContent = [FM.isAmish(h) ? 'Amish home' : '', h.type && h.type !== 'House' && !/amish/i.test(h.type) ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
+  $('#hWho').textContent = [isAm(h) ? 'Amish home' : '', h.type && h.type !== 'House' && !/amish/i.test(h.type) ? h.type : '', h.name, h.isNew ? 'New house you added' : '', h.lat == null ? 'Not on the map yet' : ''].filter(Boolean).join(' · ');
   const n = noteOf(h) || { personal: '', shared: '', visits: [] };
   const warn = lastResult(h), fromTerr = (h.flag || FM.flagOf(h)) === warn;
   const fl = $('#hFlag');
@@ -140,7 +143,7 @@ function openHouse(h) {
 }
 function renderVisits(h) {
   const n = noteOf(h), last = lastResult(h);
-  $$('#quick button, #quick2 button').forEach(b => b.classList.toggle('on', b.dataset.r === last));
+  $$('#quick button, #quick2 button').forEach(b => b.classList.toggle('on', b.dataset.r === 'am' ? isAm(h) : b.dataset.r === last));
   const v = n ? n.visits.slice().reverse() : [];
   $('#hVisits').innerHTML = v.map((x, i) => `<li><span><span class="tag ${x.r}">${esc(RESULTS[x.r].label)}</span> ${esc(x.d)}</span>${i === 0 ? '<button class="btn" type="button" id="undo" style="min-height:40px;padding:4px 12px;font-size:16px">Undo</button>' : ''}</li>`).join('');
   const u = $('#undo'); if (u) u.addEventListener('click', () => { n.visits.pop(); saveAll(); renderVisits(h); paintPin(h); toast('Removed'); });
@@ -165,6 +168,7 @@ function saveText() {
 $$('#quick button, #quick2 button').forEach(b => b.addEventListener('click', () => {
   const h = selected; if (!h) return;
   const n = ensureNote(h);
+  if (b.dataset.r === 'am' && isAm(h)) return toast(FM.isAmish(h) ? 'Already marked as an Amish home.' : 'Already marked. Use Undo below to take it off.');
   n.visits.push({ d: FM.today(), r: b.dataset.r });
   saveText(); saveAll(); renderVisits(h); paintPin(h); openHouse(h);
   toast(`${RESULTS[b.dataset.r].label} – saved`);
@@ -258,7 +262,7 @@ function renderList() {
   const list = houses().filter(h => !q || `${h.num} ${h.st} ${h.name}`.toLowerCase().includes(q));
   $('#list').innerHTML = list.length ? byStreet(list).map(([st, hs]) => `<div class="street">${esc(st)}</div>` + hs.map(h => {
     const r = lastResult(h), n = noteOf(h);
-    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(r === 'dnc' || r === 'nt' ? FM.FLAG_LABEL[r] : RESULTS[r].label)}</span>` : ''}${FM.isAmish(h) ? '<span class="tag am">Amish</span>' : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
+    return `<button class="item" type="button" data-id="${esc(h.id)}"><span class="n">${esc(h.num)}</span><span class="t">${esc(h.name || '')}<small>${n && n.personal ? esc(n.personal.slice(0, 70)) : ''}</small></span>${r ? `<span class="tag ${r}">${esc(r === 'dnc' || r === 'nt' ? FM.FLAG_LABEL[r] : RESULTS[r].label)}</span>` : ''}${isAm(h) ? '<span class="tag am">Amish</span>' : ''}${h.lat == null ? '<span class="tag off">Not on map</span>' : ''}</button>`;
   }).join('')).join('') : '<p class="empty">No houses match.</p>';
   $$('#list .item').forEach(b => b.addEventListener('click', () => openHouse(houses().find(h => h.id === b.dataset.id))));
 }
@@ -285,14 +289,16 @@ function changes() {
   const p = pack(), out = [], who = (settings.name || '').trim();
   for (const h of houses()) {
     const n = noteOf(h), v = n ? n.visits : [];
-    const sent = v.filter(x => RESULTS[x.r] && RESULTS[x.r].send && RESULTS[x.r].status);
+    const sent = v.filter(x => x.r !== 'am' && RESULTS[x.r] && RESULTS[x.r].send && RESULTS[x.r].status);
+    const amTap = v.some(x => x.r === 'am') && !FM.isAmish(h);
     const last = sent[sent.length - 1];
     // A house marked Do Not Call by the territory always goes back as Do Not Call, whatever was tapped.
     const terrDnc = (h.flag || FM.flagOf(h)) === 'dnc';
     // Amish (Custom1), No Letter (Custom2) and No Trespassing (Custom3) stay as they are when a publisher taps Not home.
     const cur = FM.cleanStatus(h.status || ''), keep = /^custom ?[123]$/i.test(cur), terrNt = (h.flag || FM.flagOf(h)) === 'nt';
-    const status = terrDnc ? 'Do Not Call' : last && last.r === 'dnc' ? 'Do Not Call' : terrNt ? (keep ? cur : 'Custom3') : last ? (keep && last.r === 'nh' ? cur : RESULTS[last.r].status) : cur;
-    const statusChanged = !terrDnc && status !== cur && (!!last || terrNt);
+    let status = terrDnc ? 'Do Not Call' : last && last.r === 'dnc' ? 'Do Not Call' : terrNt ? (keep ? cur : 'Custom3') : last ? (keep && last.r === 'nh' ? cur : RESULTS[last.r].status) : cur;
+    if (amTap && status !== 'Do Not Call' && !/^custom ?3$/i.test(status)) status = 'Custom1'; // tapped Amish-PG: stays Amish whatever else was tapped
+    const statusChanged = !terrDnc && status !== cur && (!!last || terrNt || amTap);
     const nt = (h.flag || FM.flagOf(h)) === 'nt' ? null : v.find(x => x.r === 'nt');
     if (!h.isNew && !statusChanged && !nt && !(n && n.shared)) continue;
     const adds = [];

@@ -95,6 +95,8 @@ function rows(t = T()) {
     const m = t.coords[r.id]; if (m) { r.lat = m[0]; r.lon = m[1]; }
     const mk = (t.marks || {})[r.id];
     r.flag = mk === 'none' ? '' : mk || FM.flagOf(r);
+    const am = (t.amish || {})[r.id]; // marked or cleared AMISH-PG by hand on this page (or tapped by a publisher)
+    if (am === true) r.status = 'Custom1'; else if (am === false && /^custom ?1$/i.test(String(r.status || ''))) r.status = 'Available';
   }
   const gone = new Set(t.removed || []);
   return out.filter(r => !gone.has(r.id) && !(r.county && gone.has(r.county)));
@@ -275,16 +277,22 @@ function houseMenu(r) {
   const f = r.flag;
   el.innerHTML = `<strong style="font-size:18px">${esc(r.num)} ${esc(r.st)}</strong><br><span class="hint">${r.nwsId ? 'Linked to NW Scheduler' : 'From county records only'}${r.type && r.type !== 'House' ? ' · ' + esc(r.type) : ''}</span>
     ${f ? `<p style="margin:6px 0;font-weight:800;color:${f === 'dnc' ? '#b91c1c' : '#111827'}">${FM.FLAG_LABEL[f]}</p>` : ''}
+    ${FM.isAmish(r) ? '<p style="margin:6px 0;font-weight:800;color:#8b5e34">AMISH-PG</p>' : ''}
     <div style="display:grid;gap:6px;margin-top:8px">
       ${f !== 'dnc' ? '<button class="btn" type="button" data-m="dnc" style="min-height:42px;border-color:#b91c1c;color:#b91c1c">Mark Do Not Call</button>' : ''}
       ${f !== 'nt' ? '<button class="btn" type="button" data-m="nt" style="min-height:42px;border-color:#111827;color:#111827">Mark No Trespassing</button>' : ''}
       ${f ? '<button class="btn" type="button" data-m="none" style="min-height:42px">Clear mark</button>' : ''}
+      ${FM.isAmish(r) ? '<button class="btn" type="button" data-am="0" style="min-height:42px">Clear AMISH-PG</button>' : '<button class="btn" type="button" data-am="1" style="min-height:42px;border-color:#8b5e34;color:#8b5e34">Mark AMISH-PG</button>'}
       <button class="btn danger" type="button" data-rm="1" style="min-height:42px">Remove this house</button>
     </div>`;
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     const t = T(); t.marks = t.marks || {}; t.marks[r.id] = b.dataset.m; save(); popup.remove(); render();
     toast(b.dataset.m === 'none' ? `Mark cleared on ${r.num} ${r.st}.` : `${r.num} ${r.st} marked ${FM.FLAG_LABEL[b.dataset.m]}. Send the territory again so publishers see it.`, 6000);
   });
+  el.querySelector('[data-am]').onclick = e => {
+    const t = T(), on = e.target.dataset.am === '1'; t.amish = t.amish || {}; t.amish[r.id] = on; save(); popup.remove(); render();
+    toast(on ? `${r.num} ${r.st} marked AMISH-PG. Make the NW Scheduler file in step 6 to update NW Scheduler, and send the territory again so publishers see it.` : `AMISH-PG cleared on ${r.num} ${r.st}.`, 7000);
+  };
   el.querySelector('[data-rm]').onclick = () => {
     const t = T(); t.removed = t.removed || []; t.removed.push(r.id); if (r.county) t.removed.push(r.county);
     save(); popup.remove(); render(); toast(`${r.num} ${r.st} removed. You can bring it back in step 3.`);
@@ -315,7 +323,13 @@ map.on('touchstart', 'vertices', startVtxDrag);
 map.on('mouseenter', 'vertices', () => { if (mode === 'draw') map.getCanvas().style.cursor = 'grab'; });
 map.on('mouseleave', 'vertices', () => { map.getCanvas().style.cursor = ''; });
 map.getCanvasContainer().addEventListener('contextmenu', e => {
-  if (mode !== 'draw') return; const t = T(); if (!t) return;
+  if (mode !== 'draw') { // right-click a house dot: open its menu (mark DNC, No Trespassing, AMISH-PG …)
+    if (mode) return; const rc = map.getCanvas().getBoundingClientRect(), p = { x: e.clientX - rc.left, y: e.clientY - rc.top };
+    const f = map.queryRenderedFeatures(box(p, 8), { layers: ['houses-hit'] })[0]; if (!f) return;
+    const r = rows().find(x => String(x.id) === String(f.properties.id)); if (!r) return;
+    e.preventDefault(); houseMenu(r); return;
+  }
+  const t = T(); if (!t) return;
   const r = map.getCanvas().getBoundingClientRect(), pt = { x: e.clientX - r.left, y: e.clientY - r.top };
   const f = map.queryRenderedFeatures(box(pt, 9), { layers: ['vertices'] }).find(x => !(x.properties.mid === true || x.properties.mid === 'true')); if (!f) return;
   e.preventDefault(); if (t.boundary.length <= 3) return toast('A boundary needs at least 3 corners.');
@@ -411,15 +425,17 @@ $('#fNws').addEventListener('change', async e => {
 $('#pickPub').addEventListener('click', () => $('#fPub').click());
 function applyNoteRows(t, list) {
   const all = rows(t), key = (n, st) => String(n).trim().toUpperCase() + '|' + core(st).join(' ');
-  let dnc = 0, nt = 0, miss = 0; t.marks = t.marks || {};
+  let dnc = 0, nt = 0, am = 0, miss = 0; t.marks = t.marks || {};
   for (const x of list) {
     const isD = /do ?not ?call|^dnc$/i.test(x.Status || ''), isT = /trespass/i.test(x.Notes || '') || /^(custom ?3|no ?trespassing)$/i.test(x.Status || '');
-    if (!isD && !isT) continue;
+    const isA = /^(custom ?1|amish)/i.test(String(x.Status || '').trim()); // a publisher tapped Amish-PG
+    if (!isD && !isT && !isA) continue;
     const r = all.find(r => x.TerritoryAddressID && r.nwsId === x.TerritoryAddressID) || all.find(r => key(r.num, r.st) === key(x.Number, x.Street));
     if (!r) { miss++; continue; }
-    if (isD) { t.marks[r.id] = 'dnc'; dnc++; } else if (r.flag !== 'dnc') { t.marks[r.id] = 'nt'; nt++; }
+    if (isA) { t.amish = t.amish || {}; if (!FM.isAmish(r)) am++; t.amish[r.id] = true; }
+    if (isD) { t.marks[r.id] = 'dnc'; dnc++; } else if (isT && r.flag !== 'dnc') { t.marks[r.id] = 'nt'; nt++; }
   }
-  return { dnc, nt, miss };
+  return { dnc, nt, am, miss };
 }
 $('#fPub').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; const t = T(); if (!f || !t) return;
@@ -427,7 +443,7 @@ $('#fPub').addEventListener('change', async e => {
   if (!list.length || !('Street' in list[0])) return toast('That does not look like a notes file from Field Map.', 5000);
   const r = applyNoteRows(t, list);
   save(); render();
-  toast(`${r.dnc} Do Not Call and ${r.nt} No Trespassing marks added to ${t.meta.catName} ${t.meta.num}.${r.miss ? ` ${r.miss} houses weren't found.` : ''} Also import the file into NW Scheduler.`, 8000);
+  toast(`${r.dnc} Do Not Call, ${r.nt} No Trespassing and ${r.am} AMISH-PG marks added to ${t.meta.catName} ${t.meta.num}.${r.miss ? ` ${r.miss} houses weren't found.` : ''} Also import the file into NW Scheduler.`, 8000);
 });
 
 /* ---------- one-tap: sign in, connect phones, assign, notes inbox ---------- */
@@ -584,7 +600,7 @@ $('#nDownload').addEventListener('click', async () => {
     const tk = await token();
     await FM.sb.update('notes', 'id=in.(' + mine.map(n => n.id).join(',') + ')', { processed_at: new Date().toISOString() }, tk);
     await loadInbox();
-    toast(`Saved to Downloads (${list.length} houses). Import it into NW Scheduler.${r.dnc + r.nt ? ` ${r.dnc} Do Not Call and ${r.nt} No Trespassing marked here.` : ''}${bad ? ` ${bad} sends couldn't be read.` : ''}`, 8000);
+    toast(`Saved to Downloads (${list.length} houses). Import it into NW Scheduler.${r.dnc + r.nt + r.am ? ` ${r.dnc} Do Not Call, ${r.nt} No Trespassing and ${r.am} AMISH-PG marked here.` : ''}${bad ? ` ${bad} sends couldn't be read.` : ''}`, 8000);
   } catch (e) { toast('Could not download the notes: ' + e.message, 6000); }
 });
 setInterval(() => { if (!document.hidden && signedIn()) loadInbox(); }, 120000);

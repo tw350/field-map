@@ -223,7 +223,7 @@ FM.addHouseLayers = map => {
   map.addSource('houses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   // Amish homes are brown until visited; after a visit they keep a thick brown ring.
   const color = ['case', ['all', ['==', ['get', 'am'], 1], ['==', ['get', 'r'], '']], FM.COLORS.am,
-    ['match', ['get', 'r'], 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff']];
+    ['match', ['get', 'r'], 'am', FM.COLORS.am, 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff']];
   // invisible, finger-sized target around each dot
   map.addLayer({ id: 'houses-hit', type: 'circle', source: 'houses', paint: { 'circle-radius': 20, 'circle-opacity': 0, 'circle-stroke-width': 0 } });
   map.addLayer({ id: 'houses-sel', type: 'circle', source: 'houses', filter: ['==', ['get', 'sel'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 11, 17, 16, 19, 20], 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 4 } });
