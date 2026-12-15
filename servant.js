@@ -485,6 +485,16 @@ function renderCloud() {
   $('#aWho').innerHTML = phones.length ? phones.map(p => `<option value="${esc(p.id)}">${esc(p.publisher || 'Unnamed')}</option>`).join('') : '<option value="">Connect a phone first</option>';
 }
 const confirmIt = msg => window.confirm(msg);
+// A ready-to-send message with the publisher app's link (never the servant page).
+const APP_MSG = () => `Here's the link for our territory map app, Field Map: ${new URL('./', location.href).href}\n\nOpen it on your phone, then add it to your Home Screen (iPhone: Share > Add to Home Screen. Android: menu > Add to Home screen). Open Field Map from the new icon and send me the code it shows, and I'll connect it.`;
+$('#pLink').addEventListener('click', async () => {
+  const text = APP_MSG();
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a text or an email.', 5000); }
+  catch (e) {
+    if (navigator.share) { try { await navigator.share({ text }); return; } catch (e2) { if (e2.name === 'AbortError') return; } }
+    window.prompt('Copy this message:', text);
+  }
+});
 $('#pConnect').addEventListener('click', async () => {
   const code = $('#pCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), name = $('#pName').value.trim();
   if (code.length !== 6 || !name) return toast("Enter the phone's 6-character code and the publisher's name.");
