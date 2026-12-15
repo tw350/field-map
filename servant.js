@@ -886,18 +886,20 @@ $('#fAmish').addEventListener('change', async e => {
   }
   const list = Object.values(found).sort((a, b) => a.h.st.localeCompare(b.h.st) || String(a.h.num).localeCompare(String(b.h.num), undefined, { numeric: true }));
   const label = x => { const h = x.h, dnc = (h.flag || FM.flagOf(h)) === 'dnc', already = /^custom ?1$/i.test(String(h.status || '')), linked = !!h.nwsId;
-    return { dnc, already, linked, note: dnc ? ' (Do Not Call, left alone)' : already ? ' (already AMISH-PG)' : !linked ? ' (not in NW Scheduler yet, so it can\'t be updated)' : '' }; };
-  $('#amishList').innerHTML = list.map((x, i) => { const L = label(x), ok = !L.dnc && !L.already && L.linked;
-    return `<label class="row" style="gap:8px;font-size:16px;align-items:flex-start"><input type="checkbox" class="amPick" value="${i}" ${ok ? 'checked' : 'disabled'} style="width:22px;height:22px;flex:none"> <span><b>${esc(x.h.num + ' ' + x.h.st)}</b> ${esc(x.who || '')}<span class="hint">${L.note}</span></span></label>`; }).join('');
-  const n = list.filter(x => { const L = label(x); return !L.dnc && !L.already && L.linked; }).length;
-  $('#amishInfo').innerHTML = list.length ? `<span class="ok">${list.length} houses in this territory match the Amish list.</span> ${n} can be marked. Untick any that aren't Amish homes.` : 'No houses in this territory match that file.';
+    return { dnc, already, linked, note: dnc ? ' (Do Not Call, left alone)' : already ? ' (already AMISH-PG)' : !linked ? ' (not in NW Scheduler for this territory. Tick it to add it there as a new AMISH-PG address, but first check step 4 that it isn\'t there under another street name.)' : '' }; };
+  $('#amishList').innerHTML = list.map((x, i) => { const L = label(x), can = !L.dnc && !L.already, on = can && L.linked;
+    return `<label class="row" style="gap:8px;font-size:16px;align-items:flex-start"><input type="checkbox" class="amPick" value="${i}" ${on ? 'checked' : ''} ${can ? '' : 'disabled'} style="width:22px;height:22px;flex:none"> <span><b>${esc(x.h.num + ' ' + x.h.st)}</b> ${esc(x.who || '')}<span class="hint">${L.note}</span></span></label>`; }).join('');
+  const n = list.filter(x => { const L = label(x); return !L.dnc && !L.already; }).length, nNew = list.filter(x => { const L = label(x); return !L.dnc && !L.already && !L.linked; }).length;
+  $('#amishInfo').innerHTML = list.length ? `<span class="ok">${list.length} houses in this territory match the Amish list.</span> ${n} can be marked${nNew ? ` (${nNew} not in NW Scheduler yet, unticked)` : ''}. Untick any that aren't Amish homes.` : 'No houses in this territory match that file.';
   $('#mkAmish').classList.toggle('hidden', !n);
   $('#mkAmish').onclick = () => {
     const pick = $$('.amPick').filter(c => c.checked && !c.disabled).map(c => list[+c.value].h);
     if (!pick.length) return toast('Tick at least one house.');
+    const adds = pick.filter(r => !r.nwsId).length;
+    if (adds && !window.confirm(`${adds} of these will be ADDED to NW Scheduler as new addresses, because it doesn't have them for this territory. If NW Scheduler has them under a different street name, that would make a duplicate. Continue?`)) return;
     const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
     const out = pick.map(r => ({ TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,
-      TerritoryAddressID: r.nwsId, Type: r.type || 'House', Status: 'Custom1', Latitude: r.lat ?? '', Longitude: r.lon ?? '',
+      TerritoryAddressID: r.nwsId || '', Type: r.type || 'House', Status: 'Custom1', Latitude: r.lat ?? '', Longitude: r.lon ?? '',
       Number: r.num, Street: r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || '' }));
     const name = `${t.meta.cat}-${t.meta.num} Amish for NW Scheduler.csv`;
     FM.shareOrDownload(name, FM.toCSV(COLS, out), 'text/csv', 'For NW Scheduler');
