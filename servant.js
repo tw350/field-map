@@ -159,9 +159,10 @@ function render(doFit) {
   $$('[data-same]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.same]; t.manual = t.manual || {}; t.manual[x.c.id] = x.n.id; relink(t); save(); render(); }));
   $$('[data-diff]').forEach(b => b.addEventListener('click', () => { const x = mp[+b.dataset.diff]; t.notSame = t.notSame || {}; (t.notSame[x.n.id] = t.notSame[x.n.id] || []).push(x.c.id); save(); render(); }));
   const nn = Object.keys(t.names || {}).length;
-  $('#namesRow').classList.toggle('hidden', !nn);
+  // The letter buttons show once the territory has houses, so a blank list can be made to type names into.
+  $('#namesRow').classList.toggle('hidden', !nn && !((t.county || []).length || (t.nws || []).length));
   if (render.last !== S.current) { $('#handPages').innerHTML = ''; render.last = S.current; }
-  if (!nn && !t.namesFrom) $('#ownerInfo').textContent = ''; else if (!$('#ownerInfo').textContent) $('#ownerInfo').innerHTML = `<span class="ok">${nn} owner names loaded.</span>`;
+  if (!nn && !t.namesFrom) $('#ownerInfo').innerHTML = (t.county || []).length || (t.nws || []).length ? 'No owner names loaded. You can still make Letter list (Excel) with All houses, type names into it, and load it back here.' : ''; else if (!$('#ownerInfo').textContent) $('#ownerInfo').innerHTML = `<span class="ok">${nn} owner names loaded.</span>`;
   const linked = Object.keys(t.link || {}).length, nws = (t.nws || []).length;
   $('#nwsInfo').innerHTML = nws ? `<span class="ok">${linked} of ${nws} NW Scheduler addresses matched</span> to houses on the map.` : 'Not linked yet.';
   if (doFit) fit();
