@@ -633,6 +633,25 @@ $('#fOwners').addEventListener('change', async e => {
   // Find the columns (with or without a header row).
   const head = table[0].map(h => String(h).toLowerCase());
   const has = re => head.findIndex(h => re.test(h));
+  // Field Map's own Letter list (Excel) with names typed in by hand (for example after looking owners up one by one).
+  const iFirst = has(/^\s*first name\s*$/), iLast = has(/^\s*last name\s*$/), iHNum = has(/^\s*house number\s*$/), iHSt = has(/^\s*street\s*$/);
+  if (iFirst >= 0 && iLast >= 0 && iHNum >= 0 && iHSt >= 0) {
+    const all = rows(t), had = Object.keys(t.names || {}).length;
+    const adding = had > 0 && window.confirm(`${had} owner names are already loaded for this territory.\n\nOK = add the names from this list to them.\nCancel = replace them with this list.`);
+    const names = adding ? Object.assign({}, t.names) : {}; let filled = 0, missing = 0, blank = 0;
+    for (const r of table.slice(1)) {
+      const first = String(r[iFirst] || '').trim(), last = String(r[iLast] || '').trim(), num = String(r[iHNum] || '').trim(), st = String(r[iHSt] || '').trim();
+      if (!num || !st) continue;
+      if (!first && !last) { blank++; continue; }
+      const h = all.find(x => String(x.num).toUpperCase() === num.toUpperCase() && (looseSame(x.st, st) || (x.cst && looseSame(x.cst, st))));
+      if (!h) { missing++; continue; }
+      names[h.id] = last && first ? `${last}, ${first}` : (last || first); filled++;
+    }
+    t.names = names; t.namesFrom = 'typed'; save();
+    $('#namesRow').classList.remove('hidden');
+    $('#ownerInfo').innerHTML = `<span class="ok">${filled} names loaded from your list</span>${adding ? `, ${Object.keys(names).length} in all` : ''}. ${blank} houses left blank (Resident).${missing ? ` ${missing} addresses in the list weren't found in this territory.` : ''}`;
+    render(); return;
+  }
   let iName = has(/owner name|^owner$|^name$|owner_name|deeded owner/), iProp = has(/property (street|address)|site address|prop.*addr|location address|parcel address|situs/), iMail = has(/mail|owner (street|address)|owner_addr/), iPCity = has(/property city|site city|situs city|location city/), iMCity = has(/owner city|mail.*city/);
   let body = table;
   if (iName >= 0 && (iProp >= 0 || iMail >= 0)) body = table.slice(1);
