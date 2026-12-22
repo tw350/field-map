@@ -135,6 +135,10 @@ FM.addBoundaryLayers = map => {
   map.addLayer({ id: 'boundary-halo', type: 'line', source: 'boundary', paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.9 } }, before);
   map.addLayer({ id: 'boundary-line', type: 'line', source: 'boundary', paint: { 'line-color': '#1d4ed8', 'line-width': 5 } }, before);
 };
+// How strong the boundary line and the grey outside are, 0 to 1 (so the roads under the line can be read).
+FM.setBoundaryStrength = (map, k) => {
+  try { map.setPaintProperty('boundary-line', 'line-opacity', 0.15 + 0.85 * k); map.setPaintProperty('boundary-halo', 'line-opacity', 0.9 * k); map.setPaintProperty('outside-mask', 'fill-opacity', 0.28 * k); } catch (e) {}
+};
 FM.setBoundary = (map, b) => {
   try { map.getSource('boundary') && map.getSource('boundary').setData(FM.boundaryGeoJSON(b)); map.getSource('mask') && map.getSource('mask').setData(FM.maskGeoJSON(b)); } catch (e) {}
 };
@@ -162,6 +166,52 @@ FM.printLook = map => {
   set('boundary-line', 'p', 'line-dasharray', [3, 1.5]);
   set('outside-mask', 'p', 'fill-opacity', 0.18);
   return () => { for (const [id, kind, prop, old] of saved.reverse()) try { kind === 'p' ? map.setPaintProperty(id, prop, old) : map.setLayoutProperty(id, prop, old); } catch (e) {} };
+};
+
+/* ---------- roads along the boundary ----------
+   Walks the boundary line and names the road beside each stretch, from the map's road data.
+   Returns [{side:'North', names:['State Rd 58', …]}] going clockwise from the north. Needs the map on screen around the boundary. */
+FM.boundaryRoads = (map, b, houses) => {
+  if (!b || b.length < 3) return [];
+  let src; try { const ss = map.getStyle().sources; src = Object.keys(ss).find(k => ss[k].type === 'vector'); } catch (e) {}
+  let feats = []; try { if (src) feats = map.querySourceFeatures(src, { sourceLayer: 'transportation_name' }); } catch (e) {}
+  const segs = [];
+  for (const f of feats) {
+    const p = f.properties || {}, name = p.name || p['name:en'] || p['name:latin'] || (p.ref ? `${/^us/i.test(p.network || '') ? 'US' : /state/i.test(p.network || '') ? 'State Rd' : ''} ${p.ref}`.trim() : '');
+    if (!name) continue;
+    const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const line of lines) { const pts = line.map(c => map.project(c)); for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i], name]); }
+  }
+  let reach = 16; // within about 16 screen px of the boundary line
+  if (!segs.length) { // no road data (offline map): use the streets of the houses nearest the line
+    for (const h of houses || []) if (h.lat != null && h.st) { const q = map.project([h.lon, h.lat]); segs.push([q, q, h.st]); }
+    reach = 30;
+  }
+  if (!segs.length) return [];
+  const dSeg = (p, a, c) => { const dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+  const ring = b.map(c => map.project(c)); ring.push(ring[0]);
+  const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length, cy = ring.reduce((s, p) => s + p.y, 0) / ring.length;
+  const SIDES = ['North', 'East', 'South', 'West'];
+  const samples = [];
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1], c = ring[i], n = Math.max(1, Math.round(Math.hypot(c.x - a.x, c.y - a.y) / 12));
+    for (let k = 0; k < n; k++) {
+      const p = { x: a.x + (c.x - a.x) * k / n, y: a.y + (c.y - a.y) * k / n };
+      let best = null, bd = reach;
+      for (const [s1, s2, name] of segs) { const d = dSeg(p, s1, s2); if (d < bd) { bd = d; best = name; } }
+      const ang = (Math.atan2(cx - p.x, p.y - cy) * 180 / Math.PI + 360 + 180) % 360; // 0 = north, clockwise
+      samples.push({ side: SIDES[Math.round(ang / 90) % 4], name: best });
+    }
+  }
+  // Each road is listed once, on the side it runs along the most; brief touches (a crossing road) are left out.
+  const counts = {}; samples.forEach(x => { if (x.name) { const c = counts[x.name] = counts[x.name] || {}; c[x.side] = (c[x.side] || 0) + 1; } });
+  const home = {}; for (const [name, c] of Object.entries(counts)) { const [side, n] = Object.entries(c).sort((a, z) => z[1] - a[1])[0]; if (n >= 3) home[name] = side; }
+  const out = [];
+  for (const side of SIDES) {
+    const names = []; samples.forEach(x => { if (x.name && home[x.name] === side && !names.includes(x.name)) names.push(x.name); });
+    if (names.length) out.push({ side, names });
+  }
+  return out;
 };
 
 /* ---------- street names for the printout ----------

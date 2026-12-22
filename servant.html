@@ -83,6 +83,12 @@
       <button class="btn primary" type="button" id="drawB">Draw boundary</button>
       <button class="btn" type="button" id="pickKml">Load KML file</button>
       <button class="btn danger" type="button" id="clearB">Clear</button>
+      <label class="lbl" for="bStrength">Boundary line strength</label>
+      <input type="range" id="bStrength" min="0" max="100" value="100" style="width:100%">
+      <p class="hint">Slide left to see the roads under the boundary line.</p>
+      <button class="btn" type="button" id="printMap">Print map with boundary roads (PDF)</button>
+      <label class="row" style="gap:8px;font-size:16px"><input type="checkbox" id="pmHouses" style="width:22px;height:22px"> Show the houses on the printed map</label>
+      <p id="pmInfo" class="hint"></p>
       <p class="hint">Click each corner of the territory, going around it in order. Zoom in with + for accuracy. To adjust a boundary later, click Draw boundary again: drag a corner to move it, drag a small dot between corners to add one, or right-click a corner to remove it.</p>
     </section>
 
@@ -178,7 +184,7 @@
     </section>
     <p class="hint">Publishers' notes come back to you as a CSV file. Import it in NW Scheduler: Territories, select the territory, Import, Territory Addresses from CSV.</p>
     <p class="hint">Address points: Indiana Geographic Information Office, from county 911 data. Map data © OpenStreetMap contributors, served by OpenFreeMap.</p>
-    <p class="hint">Field Map version 54</p>
+    <p class="hint">Field Map version 55</p>
   </div>
   <div id="smap"><div class="modebar hidden" id="modebar"><p id="modeText"></p><span id="modeBtns"></span></div></div>
 </div>

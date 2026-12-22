@@ -265,13 +265,19 @@ function startDrag(e) {
     map.off('mousemove', move); map.off('touchmove', move);
     const r = rows().find(x => x.id === dragging); dragging = null; save(); drawHouses();
     
-    if (r && moved) toast(`${r.num} ${r.st} moved`);
+    if (r && moved) toast(`${r.num} ${r.st} moved. Moved by mistake? Click it and choose Move back to its original spot.`, 6000);
     else if (r) houseMenu(r);
   };
   map.on('mousemove', move); map.on('touchmove', move);
   map.once(e.type === 'touchstart' ? 'touchend' : 'mouseup', up);
 }
 let popup = null;
+// Where a house was before it was dragged: its county 911 point, or where NW Scheduler had it.
+function origSpot(r) {
+  const t = T(); if (r.county) { const c = (t.county || []).find(x => x.id === r.county); if (c && c.lat != null) return [c.lat, c.lon]; }
+  if (/^c/.test(String(r.id))) { const c = (t.county || []).find(x => x.id === r.id); if (c && c.lat != null) return [c.lat, c.lon]; }
+  return (t.oldCoords || {})[r.nwsId || r.id] || null;
+}
 function houseMenu(r) {
   popup && popup.remove();
   const el = document.createElement('div'); el.style.cssText = 'font-size:16px;min-width:200px';
@@ -283,6 +289,7 @@ function houseMenu(r) {
       ${f !== 'dnc' ? '<button class="btn" type="button" data-m="dnc" style="min-height:42px;border-color:#b91c1c;color:#b91c1c">Mark Do Not Call</button>' : ''}
       ${f !== 'nt' ? '<button class="btn" type="button" data-m="nt" style="min-height:42px;border-color:#111827;color:#111827">Mark No Trespassing</button>' : ''}
       ${f ? '<button class="btn" type="button" data-m="none" style="min-height:42px">Clear mark</button>' : ''}
+      ${(T().coords || {})[r.id] && origSpot(r) ? '<button class="btn" type="button" data-back="1" style="min-height:42px">Move back to its original spot</button>' : ''}
       ${FM.isAmish(r) ? '<button class="btn" type="button" data-am="0" style="min-height:42px">Clear AMISH-PG</button>' : '<button class="btn" type="button" data-am="1" style="min-height:42px;border-color:#8b5e34;color:#8b5e34">Mark AMISH-PG</button>'}
       <button class="btn danger" type="button" data-rm="1" style="min-height:42px">Remove this house</button>
     </div>`;
@@ -290,6 +297,7 @@ function houseMenu(r) {
     const t = T(); t.marks = t.marks || {}; t.marks[r.id] = b.dataset.m; save(); popup.remove(); render();
     toast(b.dataset.m === 'none' ? `Mark cleared on ${r.num} ${r.st}.` : `${r.num} ${r.st} marked ${FM.FLAG_LABEL[b.dataset.m]}. Send the territory again so publishers see it.`, 6000);
   });
+  const mb = el.querySelector('[data-back]'); if (mb) mb.onclick = () => { const t = T(); delete t.coords[r.id]; save(); popup.remove(); render(); toast(`${r.num} ${r.st} is back in its original spot.`); };
   el.querySelector('[data-am]').onclick = e => {
     const t = T(), on = e.target.dataset.am === '1'; t.amish = t.amish || {}; t.amish[r.id] = on; save(); popup.remove(); render();
     toast(on ? `${r.num} ${r.st} marked AMISH-PG. Make the NW Scheduler file in step 6 to update NW Scheduler, and send the territory again so publishers see it.` : `AMISH-PG cleared on ${r.num} ${r.st}.`, 7000);
@@ -300,6 +308,78 @@ function houseMenu(r) {
   };
   popup = new maplibregl.Popup({ closeButton: true, maxWidth: '300px', offset: 14 }).setLngLat([r.lon, r.lat]).setDOMContent(el).addTo(map);
 }
+/* ---------- boundary line strength ---------- */
+$('#bStrength').value = S.bStrength == null ? 100 : S.bStrength;
+const applyStrength = () => FM.setBoundaryStrength(map, (+$('#bStrength').value) / 100);
+$('#bStrength').addEventListener('input', () => { S.bStrength = +$('#bStrength').value; applyStrength(); });
+$('#bStrength').addEventListener('change', save);
+map.on('style.load', () => setTimeout(applyStrength, 50)); map.on('load', () => setTimeout(applyStrength, 50));
+
+/* ---------- print the territory map with the roads around it ---------- */
+$('#printMap').addEventListener('click', async () => {
+  const t = T(); if (!t) return; const b = t.boundary || [];
+  if (b.length < 3) return toast('Draw the boundary first.');
+  if (!window.jspdf) return toast('Still loading. Try again in a moment.');
+  const btn = $('#printMap'); btn.disabled = true; btn.textContent = 'Making the PDF…';
+  try {
+    const lons = b.map(p => p[0]), lats = b.map(p => p[1]), bb = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+    const midLat = (bb[0][1] + bb[1][1]) / 2, land = (bb[1][0] - bb[0][0]) * Math.cos(midLat * Math.PI / 180) > (bb[1][1] - bb[0][1]);
+    const PW = land ? 792 : 612, PH = land ? 612 : 792, M = 30, TH = 30, LH = 84; // page, margin, title band, roads band (pt)
+    const boxW = PW - 2 * M, boxH = PH - 2 * M - TH - LH;
+    const el = $('#smap'), old = el.getAttribute('style') || '', view = { center: map.getCenter(), zoom: map.getZoom() };
+    const pxW = 1100, pxH = Math.round(pxW * boxH / boxW);
+    el.style.width = pxW + 'px'; el.style.height = pxH + 'px'; el.style.flex = 'none'; map.resize();
+    const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label', 'vertices'];
+    const showH = $('#pmHouses').checked;
+    HL.forEach(l => { try { if (!showH || l === 'vertices' || l === 'houses-label') map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
+    FM.setBoundaryStrength(map, 1);
+    const undoLook = FM.printLook(map);
+    map.fitBounds(bb, { padding: 40, animate: false, maxZoom: 18 });
+    await new Promise(r => { map.once('idle', r); map.triggerRepaint(); setTimeout(r, 6000); });
+    const roads = FM.boundaryRoads(map, b, rows());
+    const src = map.getCanvas(), dpr = src.width / src.clientWidth;
+    const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
+    const g = cv.getContext('2d'); g.drawImage(src, 0, 0);
+    // Street names drawn along each street, longest first, skipping any that would overlap.
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    const placed = [], boxOf = (x, y, w, a) => { const c = Math.abs(Math.cos(a)), s2 = Math.abs(Math.sin(a)), hw = (w * c + 14 * s2) / 2, hh = (w * s2 + 14 * c) / 2; return [x - hw, y - hh, x + hw, y + hh]; };
+    const hits = q => placed.some(o => q[0] < o[2] + 4 && q[2] > o[0] - 4 && q[1] < o[3] + 4 && q[3] > o[1] - 4);
+    for (const l of FM.streetLabels(map, rows()).sort((a, c) => c.len - a.len)) {
+      let spot = null, size = 15, w = 0;
+      for (const fs of [15, 12, 10]) {
+        g.font = `700 ${fs * dpr}px Helvetica, Arial, sans-serif`; w = g.measureText(l.name).width / dpr;
+        spot = [0, 20, -20, 40, -40, 70, -70].map(d => [l.x + Math.cos(l.angle) * d, l.y + Math.sin(l.angle) * d]).find(([x, y]) => !hits(boxOf(x, y, w, l.angle)));
+        if (spot) { size = fs; break; }
+      }
+      if (!spot) continue;
+      placed.push(boxOf(spot[0], spot[1], w, l.angle));
+      g.save(); g.translate(spot[0] * dpr, spot[1] * dpr); g.rotate(l.angle); g.font = `700 ${size * dpr}px Helvetica, Arial, sans-serif`;
+      g.lineWidth = (size / 3) * dpr; g.strokeStyle = 'rgba(255,255,255,0.95)'; g.strokeText(l.name, 0, 0); g.fillStyle = '#1f2937'; g.fillText(l.name, 0, 0); g.restore();
+    }
+    undoLook();
+    HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'visible'); } catch (e) {} });
+    el.setAttribute('style', old); map.resize(); map.jumpTo(view); applyStrength(); drawBoundary();
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: land ? 'landscape' : 'portrait' });
+    const title = `Territory ${t.meta.catName || ''} ${t.meta.num || ''}`.replace(/\s+/g, ' ').trim();
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(title, M, M + 16);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(`${rows().length} houses  ·  printed ${FM.today()}`, PW - M, M + 16, { align: 'right' });
+    doc.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', M, M + TH, boxW, boxH); doc.setDrawColor(0); doc.rect(M, M + TH, boxW, boxH);
+    let y = M + TH + boxH + 18;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Boundary roads', M, y); y += 15;
+    doc.setFontSize(10.5);
+    if (!roads.length) { doc.setFont('helvetica', 'normal'); doc.text('No road names were found along the boundary (the map may not have loaded fully). Try again with signal.', M, y); }
+    else {
+      const line = roads.map(r => `${r.side}: ${r.names.join(', ')}`).join('   ·   ');
+      doc.setFont('helvetica', 'normal'); doc.splitTextToSize(line, boxW).slice(0, 4).forEach(ln => { doc.text(ln, M, y); y += 13; });
+    }
+    FM.shareOrDownload(`${title} map.pdf`, doc.output('blob'), 'application/pdf', title);
+    $('#pmInfo').textContent = roads.length ? 'Boundary roads: ' + roads.map(r => `${r.side}: ${r.names.join(', ')}`).join(' · ') : 'No road names found along the boundary.';
+  } catch (e) { console.error('printMap', e); toast("Couldn't make the map PDF. Try again.", 5000); }
+  finally { btn.disabled = false; btn.textContent = 'Print map with boundary roads (PDF)'; }
+});
+
 /* ---------- drag boundary corners ---------- */
 let vtxDragEnd = 0;
 const box = (p, r) => [[p.x - r, p.y - r], [p.x + r, p.y + r]];
