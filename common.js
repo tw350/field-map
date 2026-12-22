@@ -177,17 +177,27 @@ FM.boundaryRoads = (map, b, houses) => {
   let feats = []; try { if (src) feats = map.querySourceFeatures(src, { sourceLayer: 'transportation_name' }); } catch (e) {}
   const segs = [];
   for (const f of feats) {
-    const p = f.properties || {}, name = p.name || p['name:en'] || p['name:latin'] || (p.ref ? `${/^us/i.test(p.network || '') ? 'US' : /state/i.test(p.network || '') ? 'State Rd' : ''} ${p.ref}`.trim() : '');
+    // Route numbers: network US:US = a US highway, US:IN (or another state) = a state road.
+    const p = f.properties || {};
+    const net = String(p.network || ''), refName = p.ref ? `${/^US:US/i.test(net) ? 'US' : /^US:[A-Z]{2}\b/i.test(net) || /state/i.test(net) ? 'State Rd' : ''} ${p.ref}`.trim() : '';
+    const name = p.name || p['name:en'] || p['name:latin'] || refName;
     if (!name) continue;
     const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
     for (const line of lines) { const pts = line.map(c => map.project(c)); for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i], name]); }
   }
-  let reach = 16; // within about 16 screen px of the boundary line
-  if (!segs.length) { // no road data (offline map): use the streets of the houses nearest the line
-    for (const h of houses || []) if (h.lat != null && h.st) { const q = map.project([h.lon, h.lat]); segs.push([q, q, h.st]); }
-    reach = 30;
+  const reach = 16; // within about 16 screen px of the boundary line
+  // Country roads the map has no name for: use the territory's own address streets. A street counts for a
+  // stretch of the line when its houses lie close to the line and the street runs the same way as the line.
+  const streets = {};
+  for (const h of houses || []) if (h.lat != null && h.st) { const q = map.project([h.lon, h.lat]); (streets[h.st] = streets[h.st] || []).push(q); }
+  const stDir = {};
+  for (const [st, ps] of Object.entries(streets)) {
+    if (ps.length < 2) continue;
+    const mx = ps.reduce((a, q) => a + q.x, 0) / ps.length, my = ps.reduce((a, q) => a + q.y, 0) / ps.length;
+    let sxx = 0, syy = 0, sxy = 0; for (const q of ps) { sxx += (q.x - mx) ** 2; syy += (q.y - my) ** 2; sxy += (q.x - mx) * (q.y - my); }
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy); stDir[st] = [Math.cos(ang), Math.sin(ang)];
   }
-  if (!segs.length) return [];
+  if (!segs.length && !Object.keys(stDir).length) return [];
   const dSeg = (p, a, c) => { const dx = c.x - a.x, dy = c.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
   const ring = b.map(c => map.project(c)); ring.push(ring[0]);
   const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length, cy = ring.reduce((s, p) => s + p.y, 0) / ring.length;
@@ -205,6 +215,13 @@ FM.boundaryRoads = (map, b, houses) => {
         const sx = s2.x - s1.x, sy = s2.y - s1.y, sl = Math.hypot(sx, sy);
         if (sl > 0 && Math.abs((ex * sx + ey * sy) / (el * sl)) < 0.8) continue;
         bd = d; best = name;
+      }
+      if (!best) { // nothing named on the map here: the nearest address street that runs along the line
+        let hd = 45;
+        for (const [st, dir] of Object.entries(stDir)) {
+          if (Math.abs((ex * dir[0] + ey * dir[1]) / el) < 0.8) continue;
+          for (const q of streets[st]) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < hd) { hd = d; best = st; } }
+        }
       }
       const ang = (Math.atan2(cx - p.x, p.y - cy) * 180 / Math.PI + 360 + 180) % 360; // 0 = north, clockwise
       samples.push({ side: SIDES[Math.round(ang / 90) % 4], name: best });
