@@ -198,14 +198,21 @@ FM.boundaryRoads = (map, b, houses) => {
     for (let k = 0; k < n; k++) {
       const p = { x: a.x + (c.x - a.x) * k / n, y: a.y + (c.y - a.y) * k / n };
       let best = null, bd = reach;
-      for (const [s1, s2, name] of segs) { const d = dSeg(p, s1, s2); if (d < bd) { bd = d; best = name; } }
+      const ex = c.x - a.x, ey = c.y - a.y, el = Math.hypot(ex, ey) || 1;
+      for (const [s1, s2, name] of segs) {
+        const d = dSeg(p, s1, s2); if (d >= bd) continue;
+        // Only a road that runs along this stretch of the line counts, not one that just meets or crosses it.
+        const sx = s2.x - s1.x, sy = s2.y - s1.y, sl = Math.hypot(sx, sy);
+        if (sl > 0 && Math.abs((ex * sx + ey * sy) / (el * sl)) < 0.8) continue;
+        bd = d; best = name;
+      }
       const ang = (Math.atan2(cx - p.x, p.y - cy) * 180 / Math.PI + 360 + 180) % 360; // 0 = north, clockwise
       samples.push({ side: SIDES[Math.round(ang / 90) % 4], name: best });
     }
   }
   // Each road is listed once, on the side it runs along the most; brief touches (a crossing road) are left out.
   const counts = {}; samples.forEach(x => { if (x.name) { const c = counts[x.name] = counts[x.name] || {}; c[x.side] = (c[x.side] || 0) + 1; } });
-  const home = {}; for (const [name, c] of Object.entries(counts)) { const [side, n] = Object.entries(c).sort((a, z) => z[1] - a[1])[0]; if (n >= 3) home[name] = side; }
+  const home = {}; for (const [name, c] of Object.entries(counts)) { const [side, n] = Object.entries(c).sort((a, z) => z[1] - a[1])[0]; if (n >= 4) home[name] = side; }
   const out = [];
   for (const side of SIDES) {
     const names = []; samples.forEach(x => { if (x.name && home[x.name] === side && !names.includes(x.name)) names.push(x.name); });
