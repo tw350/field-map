@@ -118,7 +118,7 @@ function fit() {
   const t = T(); if (!t) return;
   const b = FM.bounds({ addresses: rows(), boundary: t.boundary }); if (b) map.fitBounds(b, { padding: 60, maxZoom: 17, animate: false });
 }
-function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, lat: r.lat, lon: r.lon, r: r.flag, am: FM.isAmish(r), warn: r.flag })), dragging); }
+function drawHouses() { FM.setHouses(map, rows().map(r => ({ id: r.id, num: r.num, st: r.cst || r.st, lat: r.lat, lon: r.lon, r: r.flag, am: FM.isAmish(r), warn: r.flag })), dragging); }
 function drawBoundary() {
   const t = T(), b = t ? t.boundary || [] : [];
   FM.setBoundary(map, b);
@@ -329,9 +329,9 @@ $('#printMap').addEventListener('click', async () => {
     const el = $('#smap'), old = el.getAttribute('style') || '', view = { center: map.getCenter(), zoom: map.getZoom() };
     const pxW = 1100, pxH = Math.round(pxW * boxH / boxW);
     el.style.width = pxW + 'px'; el.style.height = pxH + 'px'; el.style.flex = 'none'; map.resize();
-    const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label', 'vertices'];
+    const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label', 'vertices', 'st911-label'];
     const showH = $('#pmHouses').checked;
-    HL.forEach(l => { try { if (!showH || l === 'vertices' || l === 'houses-label') map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
+    HL.forEach(l => { try { if (!showH || l === 'vertices' || l === 'houses-label' || l === 'st911-label') map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
     FM.setBoundaryStrength(map, 1);
     const undoLook = FM.printLook(map);
     map.fitBounds(bb, { padding: 40, animate: false, maxZoom: 18 });

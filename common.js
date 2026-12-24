@@ -298,6 +298,14 @@ FM.addHouseLayers = map => {
   // Amish homes are brown until visited; after a visit they keep a thick brown ring.
   const color = ['case', ['all', ['==', ['get', 'am'], 1], ['==', ['get', 'r'], '']], FM.COLORS.am,
     ['match', ['get', 'r'], 'am', FM.COLORS.am, 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff']];
+  // Street names from the territory's own addresses (county 911), drawn along each street. The map's own
+  // road names are hidden so an old name (Glenview Dr for Leatherwood Creek Est) can't mislead; route shields stay.
+  map.addSource('st911', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'st911-label', type: 'symbol', source: 'st911', layout: {
+    'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FM.labelFont(map), 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 16, 14, 18, 16],
+    'symbol-spacing': 400, 'text-max-angle': 40, 'text-padding': 4 },
+    paint: { 'text-color': '#1f2937', 'text-halo-color': 'rgba(255,255,255,0.95)', 'text-halo-width': 2 } });
+  try { for (const l of map.getStyle().layers) if (l.type === 'symbol' && l['source-layer'] === 'transportation_name' && /name/.test(JSON.stringify(l.layout && l.layout['text-field'] || ''))) map.setLayoutProperty(l.id, 'visibility', 'none'); } catch (e) {}
   // invisible, finger-sized target around each dot
   map.addLayer({ id: 'houses-hit', type: 'circle', source: 'houses', paint: { 'circle-radius': 20, 'circle-opacity': 0, 'circle-stroke-width': 0 } });
   map.addLayer({ id: 'houses-sel', type: 'circle', source: 'houses', filter: ['==', ['get', 'sel'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 11, 17, 16, 19, 20], 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 4 } });
@@ -311,8 +319,29 @@ FM.addHouseLayers = map => {
     paint: { 'text-color': ['match', ['get', 'r'], 'dnc', '#b91c1c', '#111827'], 'text-halo-color': '#ffffff', 'text-halo-width': 2.5 } });
 };
 /* list: [{id,num,lat,lon,r,isNew}] */
+// One line per street (per stretch of it), through its houses in order along the street, for the name label.
+FM.streetLines = list => {
+  const by = {};
+  for (const h of list) if (h.lat != null && h.st) (by[h.st] = by[h.st] || []).push(h);
+  const feats = [];
+  for (const [st, hs] of Object.entries(by)) {
+    if (hs.length < 2) continue;
+    const k = Math.cos(hs[0].lat * Math.PI / 180), P = hs.map(h => [h.lon * k, h.lat]);
+    const mx = P.reduce((a, p) => a + p[0], 0) / P.length, my = P.reduce((a, p) => a + p[1], 0) / P.length;
+    let sxx = 0, syy = 0, sxy = 0; for (const p of P) { sxx += (p[0] - mx) ** 2; syy += (p[1] - my) ** 2; sxy += (p[0] - mx) * (p[1] - my); }
+    const a = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(a), uy = Math.sin(a);
+    const order = hs.map((h, i) => ({ h, t: (P[i][0] - mx) * ux + (P[i][1] - my) * uy })).sort((x, y) => x.t - y.t);
+    // a gap of more than about 800 m starts a new stretch (the same name in two places)
+    let run = [order[0]];
+    const flush = () => { if (run.length >= 2) feats.push({ type: 'Feature', properties: { name: st }, geometry: { type: 'LineString', coordinates: run.map(o => [o.h.lon, o.h.lat]) } }); };
+    for (let i = 1; i < order.length; i++) { if (order[i].t - order[i - 1].t > 0.0072) { flush(); run = []; } run.push(order[i]); }
+    flush();
+  }
+  return { type: 'FeatureCollection', features: feats };
+};
 FM.setHouses = (map, list, selId) => {
   const src = map.getSource && map.getSource('houses'); if (!src) return;
+  const sl = map.getSource('st911'); if (sl && list.some(h => h.st)) sl.setData(FM.streetLines(list));
   src.setData({ type: 'FeatureCollection', features: list.filter(h => h.lat != null).map((h, i) => ({ type: 'Feature', id: i,
     properties: { id: String(h.id), num: String(h.num), label: h.warn ? `${h.num}\n${FM.FLAG_LABEL[h.warn]}` : String(h.num), r: h.r || '', am: h.am ? 1 : 0, isNew: h.isNew ? 1 : 0, sel: String(h.id) === String(selId) ? 1 : 0, order: h.warn ? -1 : i, warnp: h.warn ? 1 : 0 }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })) });
 };

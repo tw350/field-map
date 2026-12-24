@@ -99,7 +99,7 @@ function drawTerritory(fit) {
 }
 function paintPin() {
   if (!map) return;
-  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, lat: h.lat, lon: h.lon, isNew: h.isNew, r, am: isAm(h), warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
+  FM.setHouses(map, houses().map(h => { const r = lastResult(h); return { id: h.id, num: h.num, st: h.st, lat: h.lat, lon: h.lon, isNew: h.isNew, r, am: isAm(h), warn: r === 'dnc' || r === 'nt' ? r : '' }; }), selected && selected.id);
 }
 function fitTerritory(animate = true) {
   const b = FM.bounds(pack()); if (!b || !map) return;
@@ -463,7 +463,7 @@ async function makePdf(p) {
   const el = $('#map'), old = el.getAttribute('style') || '';
   const pxW = 1100, pxH = Math.round(pxW * boxH / boxW);
   el.style.bottom = 'auto'; el.style.width = pxW + 'px'; el.style.height = pxH + 'px'; map.resize();
-  const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label'];
+  const HL = ['houses-hit', 'houses-sel', 'houses-dot', 'houses-label', 'st911-label'];
   HL.forEach(l => { try { map.setLayoutProperty(l, 'visibility', 'none'); } catch (e) {} });
   const undoLook = FM.printLook(map);
   const withNums = $('#printNums').checked;
