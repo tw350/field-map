@@ -298,14 +298,18 @@ FM.addHouseLayers = map => {
   // Amish homes are brown until visited; after a visit they keep a thick brown ring.
   const color = ['case', ['all', ['==', ['get', 'am'], 1], ['==', ['get', 'r'], '']], FM.COLORS.am,
     ['match', ['get', 'r'], 'am', FM.COLORS.am, 'nh', FM.COLORS.nh, 'talk', FM.COLORS.talk, 'rv', FM.COLORS.rv, 'lit', FM.COLORS.lit, 'dnc', FM.COLORS.dnc, 'nt', FM.COLORS.nt, '#ffffff']];
-  // Street names from the territory's own addresses (county 911), drawn along each street. The map's own
-  // road names are hidden so an old name (Glenview Dr for Leatherwood Creek Est) can't mislead; route shields stay.
+  // The map keeps its own street names. Where the map's name for a street disagrees with the territory's
+  // addresses (county 911), say Glenview Dr for Leatherwood Creek Est, the map's name is hidden there and
+  // the address name is drawn along the street instead.
   map.addSource('st911', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'st911-label', type: 'symbol', source: 'st911', layout: {
+  map.addLayer({ id: 'st911-label', type: 'symbol', source: 'st911', filter: ['==', ['get', 'show'], 1], layout: {
     'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FM.labelFont(map), 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 16, 14, 18, 16],
     'symbol-spacing': 400, 'text-max-angle': 40, 'text-padding': 4 },
     paint: { 'text-color': '#1f2937', 'text-halo-color': 'rgba(255,255,255,0.95)', 'text-halo-width': 2 } });
-  try { for (const l of map.getStyle().layers) if (l.type === 'symbol' && l['source-layer'] === 'transportation_name' && /name/.test(JSON.stringify(l.layout && l.layout['text-field'] || ''))) map.setLayoutProperty(l.id, 'visibility', 'none'); } catch (e) {}
+  map.__wrongNames = map.__wrongNames || new Set(); map.__nameFilters = {};
+  try { for (const l of map.getStyle().layers) if (l.type === 'symbol' && l['source-layer'] === 'transportation_name' && /name/.test(JSON.stringify(l.layout && l.layout['text-field'] || ''))) map.__nameFilters[l.id] = (l.paint && l.paint['text-opacity']) ?? 1; } catch (e) {}
+  if (map.__wrongNames.size) FM.hideWrongNames(map);
+  if (!map.__fixHooked) { map.__fixHooked = true; let tm; map.on('idle', () => { clearTimeout(tm); tm = setTimeout(() => FM.fixStreetNames(map), 300); }); }
   // invisible, finger-sized target around each dot
   map.addLayer({ id: 'houses-hit', type: 'circle', source: 'houses', paint: { 'circle-radius': 20, 'circle-opacity': 0, 'circle-stroke-width': 0 } });
   map.addLayer({ id: 'houses-sel', type: 'circle', source: 'houses', filter: ['==', ['get', 'sel'], 1], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 11, 17, 16, 19, 20], 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#1d4ed8', 'circle-stroke-width': 4 } });
@@ -339,9 +343,61 @@ FM.streetLines = list => {
   }
   return { type: 'FeatureCollection', features: feats };
 };
+// Street names compared loosely: "N Co Rd 500 W" = "North County Road 500 West".
+FM.normSt = x => {
+  const W = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W', NORTHEAST: 'NE', NORTHWEST: 'NW', SOUTHEAST: 'SE', SOUTHWEST: 'SW', COUNTY: 'CO', ROAD: 'RD', STREET: 'ST', AVENUE: 'AVE', DRIVE: 'DR', LANE: 'LN', COURT: 'CT', CIRCLE: 'CIR', BOULEVARD: 'BLVD', HIGHWAY: 'HWY', PLACE: 'PL', TRAIL: 'TRL', PARKWAY: 'PKWY', TERRACE: 'TER', ESTATES: 'EST', ESTATE: 'EST', SAINT: 'ST', MOUNT: 'MT', STATE: 'ST', UNITED: '', STATES: '' };
+  const SKIP = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW', 'RD', 'ST', 'AVE', 'DR', 'LN', 'CT', 'CIR', 'BLVD', 'HWY', 'PL', 'TRL', 'PKWY', 'TER', 'WAY', 'CO', 'SR', 'US', 'IN', 'OLD']);
+  return String(x || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).map(w => W[w] !== undefined ? W[w] : w).filter(w => w && !SKIP.has(w));
+};
+FM.sameStreet = (a, b) => { const x = FM.normSt(a), y = FM.normSt(b); if (!x.length || !y.length) return true; const xs = x.join(' '), ys = y.join(' '); return xs === ys || x.every(w => y.includes(w)) || y.every(w => x.includes(w)); };
+// Find streets where the map's name disagrees with the addresses; hide that map name and draw the address name.
+FM.fixStreetNames = map => {
+  const sl = map.getSource && map.getSource('st911'); if (!sl || !map.__streets) return;
+  let src; try { const ss = map.getStyle().sources; src = Object.keys(ss).find(k => ss[k].type === 'vector'); } catch (e) {}
+  if (!src) return;
+  let feats = []; try { feats = map.querySourceFeatures(src, { sourceLayer: 'transportation_name' }); } catch (e) {}
+  const segs = [];
+  for (const f of feats) { const n = f.properties && f.properties.name; if (!n) continue; const g = f.geometry, ls = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []; for (const l of ls) for (let i = 1; i < l.length; i++) segs.push([l[i - 1], l[i], n]); }
+  if (!segs.length) return;
+  const show = new Set(); let changed = false;
+  for (const [st, hs] of Object.entries(map.__streets)) {
+    const k = Math.cos(hs[0].lat * Math.PI / 180), votes = {};
+    for (const h of hs) {
+      let best = null, bd = 0.0008; // about 80 m
+      for (const [a, b, n] of segs) {
+        const ax = a[0] * k, ay = a[1], bx = b[0] * k, by = b[1], px = h.lon * k, py = h.lat, dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1e-12;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)), d = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+        if (d < bd) { bd = d; best = n; }
+      }
+      if (best) votes[best] = (votes[best] || 0) + 1;
+    }
+    const top = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] >= Math.max(2, hs.length * 0.5) && !FM.sameStreet(top[0], st)) { show.add(st); if (!map.__wrongNames.has(top[0])) { map.__wrongNames.add(top[0]); changed = true; } }
+  }
+  const key = [...show].sort().join('|');
+  if (key !== map.__shownKey) { map.__shownKey = key; const d = FM.streetLines(Object.values(map.__streets).flat()); d.features.forEach(f => { f.properties.show = show.has(f.properties.name) ? 1 : 0; }); sl.setData(d); }
+  if (changed) FM.hideWrongNames(map);
+};
+// Fades out the map's own label wherever its name is one the addresses disagree with (works whatever the style's filters look like).
+FM.hideWrongNames = map => {
+  const cond = ['in', ['get', 'name'], ['literal', [...map.__wrongNames]]];
+  for (const [id, orig] of Object.entries(map.__nameFilters || {})) {
+    let v;
+    if (typeof orig === 'number') v = ['case', cond, 0, orig];
+    else if (Array.isArray(orig) && orig[0] === 'interpolate') { v = orig.slice(0, 3); for (let i = 3; i < orig.length; i += 2) v.push(orig[i], ['case', cond, 0, orig[i + 1]]); }
+    else if (Array.isArray(orig) && orig[0] === 'step') { v = orig.slice(0, 2).concat([['case', cond, 0, orig[2]]]); for (let i = 3; i < orig.length; i += 2) v.push(orig[i], ['case', cond, 0, orig[i + 1]]); }
+    else if (orig && orig.stops) { v = ['interpolate', ['linear'], ['zoom']]; for (const [z, o] of orig.stops) v.push(z, ['case', cond, 0, o]); }
+    else v = ['case', cond, 0, 1];
+    try { map.setPaintProperty(id, 'text-opacity', v); } catch (e) {}
+  }
+};
 FM.setHouses = (map, list, selId) => {
   const src = map.getSource && map.getSource('houses'); if (!src) return;
-  const sl = map.getSource('st911'); if (sl && list.some(h => h.st)) sl.setData(FM.streetLines(list));
+  if (map.getSource('st911') && list.some(h => h.st)) {
+    const by = {}; for (const h of list) if (h.lat != null && h.st) (by[h.st] = by[h.st] || []).push({ lat: h.lat, lon: h.lon, st: h.st });
+    const sig = Object.keys(by).sort().join('|') + list.length;
+    if (sig !== map.__streetSig) { map.__streetSig = sig; map.__streets = by; map.__shownKey = null; FM.fixStreetNames(map); }
+  }
   src.setData({ type: 'FeatureCollection', features: list.filter(h => h.lat != null).map((h, i) => ({ type: 'Feature', id: i,
     properties: { id: String(h.id), num: String(h.num), label: h.warn ? `${h.num}\n${FM.FLAG_LABEL[h.warn]}` : String(h.num), r: h.r || '', am: h.am ? 1 : 0, isNew: h.isNew ? 1 : 0, sel: String(h.id) === String(selId) ? 1 : 0, order: h.warn ? -1 : i, warnp: h.warn ? 1 : 0 }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })) });
 };
