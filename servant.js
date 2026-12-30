@@ -272,6 +272,53 @@ function startDrag(e) {
   map.once(e.type === 'touchstart' ? 'touchend' : 'mouseup', up);
 }
 let popup = null;
+// Right-click on an empty spot: place a house that has no location yet, or add a new house (new construction).
+function spotMenu(ll) {
+  const t = T(); if (!t) return;
+  if (popup) popup.remove();
+  const unplaced = rows().filter(r => r.lat == null);
+  const streets = [...new Set(rows().map(r => r.cst || r.st).filter(Boolean))].sort();
+  const el = document.createElement('div'); el.style.minWidth = '250px';
+  el.innerHTML = `${unplaced.length ? `<p style="margin:0 0 6px;font-weight:800">Put a house with no location here</p><div style="max-height:180px;overflow:auto">${unplaced.map(r => `<button class="btn" type="button" data-put="${esc(r.id)}" style="min-height:40px;width:100%;margin-bottom:4px">${esc(r.num + ' ' + r.st)}</button>`).join('')}</div><hr style="border:0;border-top:1px solid var(--line);margin:8px 0">` : ''}
+    <p style="margin:0 0 6px;font-weight:800">Add a new house here</p>
+    <button class="btn" type="button" data-look style="min-height:40px;width:100%">Get the address at this spot</button>
+    <label class="lbl">House number</label><input type="text" data-num style="width:100%">
+    <label class="lbl">Street</label><input type="text" data-st list="spotStreets" style="width:100%"><datalist id="spotStreets">${streets.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <button class="btn primary" type="button" data-add style="min-height:42px;width:100%;margin-top:8px">Add house</button>`;
+  popup = new maplibregl.Popup({ closeOnClick: true, maxWidth: '300px' }).setLngLat(ll).setDOMContent(el).addTo(map);
+  el.querySelectorAll('[data-put]').forEach(b => b.onclick = () => {
+    const r = rows().find(x => String(x.id) === b.dataset.put); t.coords[b.dataset.put] = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; save(); popup.remove(); render();
+    toast(`${r ? r.num + ' ' + r.st : 'The house'} is placed. Assign the territory again so phones get it.`, 6000);
+  });
+  el.querySelector('[data-look]').onclick = async e => {
+    const b = e.target; b.disabled = true; b.textContent = 'Looking up…';
+    try {
+      const q = new URLSearchParams({ geometry: `${ll.lng},${ll.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', distance: '90', units: 'esriSRUnit_Meter', outFields: '*', returnGeometry: 'true', outSR: '4326', f: 'json' });
+      const j = await (await fetch(AP_URL + '?' + q)).json();
+      const pts = (j.features || []).filter(f => f.attributes && f.attributes.add_number != null);
+      if (!pts.length) throw new Error('none');
+      const d = f => (f.geometry.y - ll.lat) ** 2 + (f.geometry.x - ll.lng) ** 2, best = pts.sort((x, y) => d(x) - d(y))[0], c = countyRow(best.attributes, best.geometry);
+      el.querySelector('[data-num]').value = c.num; el.querySelector('[data-st]').value = c.st;
+      toast('Filled in from the county records. A new house may not be there yet, so check the number.', 6000);
+    } catch (err) {
+      // nearest house's street
+      let bst = null, bd = Infinity; for (const r of rows()) if (r.lat != null) { const dd = (r.lat - ll.lat) ** 2 + (r.lon - ll.lng) ** 2; if (dd < bd) { bd = dd; bst = r.cst || r.st; } }
+      if (bst) el.querySelector('[data-st]').value = bst;
+      toast(err.message === 'none' ? 'No address on record here yet (new construction). Street filled in from the nearest house; type the number.' : "Couldn't reach the county records. Street filled in from the nearest house; type the number.", 7000);
+    } finally { b.disabled = false; b.textContent = 'Get the address at this spot'; }
+  };
+  el.querySelector('[data-add]').onclick = () => {
+    const num = el.querySelector('[data-num]').value.trim(), st = el.querySelector('[data-st]').value.trim();
+    if (!num || !st) return toast('Type the house number and street.');
+    const near = rows().find(r => String(r.num).toUpperCase() === num.toUpperCase() && looseSame(r.st, st));
+    if (near && !window.confirm(`${near.num} ${near.st} is already in this territory${near.lat == null ? ' (without a location)' : ''}. Add another one anyway?`)) return;
+    const ref = rows().find(r => r.lat != null && looseSame(r.st, st)) || rows().find(r => r.lat != null) || {};
+    t.county = t.county || [];
+    t.county.push({ id: 'cnew' + Date.now(), added: true, base: num.toUpperCase(), num, st, city: ref.city || '', zip: ref.zip || '', state: 'IN', type: 'House', status: 'Available', notes: '', lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6) });
+    relink(t); save(); popup.remove(); render();
+    toast(`${num} ${st} added. It goes into NW Scheduler with step 6's Make NW Scheduler file; assign the territory again so phones get it.`, 8000);
+  };
+}
 // Where a house was before it was dragged: its county 911 point, or where NW Scheduler had it.
 function origSpot(r) {
   const t = T(); if (r.county) { const c = (t.county || []).find(x => x.id === r.county); if (c && c.lat != null) return [c.lat, c.lon]; }
@@ -406,7 +453,8 @@ map.on('mouseleave', 'vertices', () => { map.getCanvas().style.cursor = ''; });
 map.getCanvasContainer().addEventListener('contextmenu', e => {
   if (mode !== 'draw') { // right-click a house dot: open its menu (mark DNC, No Trespassing, AMISH-PG …)
     if (mode) return; const rc = map.getCanvas().getBoundingClientRect(), p = { x: e.clientX - rc.left, y: e.clientY - rc.top };
-    const f = map.queryRenderedFeatures(box(p, 8), { layers: ['houses-hit'] })[0]; if (!f) return;
+    const f = map.queryRenderedFeatures(box(p, 8), { layers: ['houses-hit'] })[0];
+    if (!f) { e.preventDefault(); spotMenu(map.unproject([p.x, p.y])); return; }
     const r = rows().find(x => String(x.id) === String(f.properties.id)); if (!r) return;
     e.preventDefault(); houseMenu(r); return;
   }
@@ -473,7 +521,7 @@ $('#getHouses').addEventListener('click', async () => {
       const k = (row.num + ' ' + row.st).toUpperCase(); if (seen.has(k)) continue; seen.add(k);
       list.push(row);
     }
-    t.county = list; relink(t); save(); render(true);
+    t.county = list.concat((t.county || []).filter(c => c.added && !list.some(x => x.base === c.base && looseSame(x.st, c.st)))); relink(t); save(); render(true);
     toast(`${list.length} houses found inside the boundary.`, 5000);
   } catch (err) {
     toast(navigator.onLine
@@ -967,7 +1015,7 @@ $('#mkPins').addEventListener('click', () => {
   const mp = maybePairs(t);
   if (addMissing && mp.length && !window.confirm(`${mp.length} possible matches in step 4 haven't been checked (same house number, different street name). Adding houses now may duplicate them. Add anyway?`)) return;
   const COLS = ['TerritoryID', 'TerritoryNumber', 'CategoryCode', 'Category', 'TerritoryAddressID', 'Type', 'Status', 'Latitude', 'Longitude', 'Number', 'Street', 'Suburb', 'PostalCode', 'State', 'Notes'];
-  const out = rows().filter(r => r.lat != null && (r.nwsId || addMissing)).map(r => ({
+  const out = rows().filter(r => r.lat != null && (r.nwsId || addMissing || r.added)).map(r => ({
     TerritoryID: t.meta.tid, TerritoryNumber: t.meta.num, CategoryCode: t.meta.cat, Category: t.meta.catName,
     TerritoryAddressID: r.nwsId || '', Type: r.type || 'House', Status: r.status || 'Available', Latitude: r.lat, Longitude: r.lon,
     Number: official && r.cnum ? r.cnum : r.num, Street: official && r.cst ? r.cst : r.st, Suburb: r.city, PostalCode: r.zip, State: r.state, Notes: r.notes || ''
